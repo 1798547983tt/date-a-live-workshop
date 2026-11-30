@@ -576,6 +576,13 @@ button:disabled {
   gap: 6px;
   color: var(--ink-2);
   font-size: 13px;
+  white-space: nowrap;
+}
+
+.ws-back svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 .ws-back:hover {
@@ -869,6 +876,14 @@ button:disabled {
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.85fr);
   gap: 20px;
   align-items: start;
+}
+
+.ws-studio-split .ws-dossier {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ws-studio-split .ws-dossier-art {
+  max-width: 148px;
 }
 
 .ws-panel {

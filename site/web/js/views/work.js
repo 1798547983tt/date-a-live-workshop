@@ -238,7 +238,7 @@ export function renderSpiritDossier(sp, fallbackCover = '') {
       </div>
       <div class="ws-dossier-main">
         <div class="ws-dossier-head">
-          <h3>${esc(sp.name)}</h3>
+          <h3>${esc(sp.name || '未命名角色')}</h3>
           ${sp.codename ? `<span class="ws-dossier-code">&lt;${esc(sp.codename)}&gt;</span>` : ''}
           ${sp.angel ? `<span style="font-size:13px;color:var(--ink-2)">天使：${esc(sp.angel)}</span>` : ''}
         </div>
