@@ -37,6 +37,12 @@ export function loadConfig(overrides = {}) {
     maxUploadCeilingMb: 200,
     idHashKey,
     devLogin,
+    adminDiscordIds: new Set(
+      String(overrides.adminDiscordIds ?? process.env.ADMIN_DISCORD_IDS ?? '')
+        .split(/[,\s]+/)
+        .map(s => s.trim())
+        .filter(Boolean),
+    ),
     cwebp: overrides.cwebp !== undefined ? overrides.cwebp : detectCwebp(),
     discord: {
       clientId: String(overrides.discord?.clientId ?? process.env.DISCORD_CLIENT_ID ?? '').trim(),

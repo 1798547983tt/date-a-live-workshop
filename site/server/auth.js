@@ -77,14 +77,16 @@ export function authenticate(db, config, req) {
   return { tokenHash, user: row };
 }
 
-export async function upsertUser(db, config, { providerKey, name, avatarSource = null }) {
+export async function upsertUser(db, config, { providerKey, name, avatarSource = null, discordId = null }) {
   const providerHash = hmac(config.idHashKey, providerKey);
   const t = now();
-  const existing = db.prepare('SELECT id, name, avatar FROM users WHERE provider_hash = ?').get(providerHash);
+  const isAdmin = Boolean(discordId && config.adminDiscordIds?.has(String(discordId)));
+  const existing = db.prepare('SELECT id, name, avatar, role FROM users WHERE provider_hash = ?').get(providerHash);
   let userId;
   if (existing) {
     userId = existing.id;
-    db.prepare('UPDATE users SET name = ?, last_login_at = ? WHERE id = ?').run(name, t, userId);
+    const nextRole = isAdmin ? 'admin' : existing.role;
+    db.prepare('UPDATE users SET name = ?, role = ?, last_login_at = ? WHERE id = ?').run(name, nextRole, t, userId);
     if (existing.name !== name) {
       db.prepare('UPDATE works_fts SET author = ? WHERE work_id IN (SELECT id FROM works WHERE author_id = ?)').run(name, userId);
     }
@@ -94,7 +96,7 @@ export async function upsertUser(db, config, { providerKey, name, avatarSource =
       userId,
       providerHash,
       name,
-      'user',
+      isAdmin ? 'admin' : 'user',
       t,
       t,
     );
@@ -253,6 +255,7 @@ export function authRoutes(router, { db, config, limiter, staticRoot }) {
     }
     const user = await upsertUser(db, config, {
       providerKey: `discord:${me.id}`,
+      discordId: String(me.id),
       name: cleanLine(me.global_name || me.username, 32) || 'Discord 用户',
       avatarSource: discordAvatar(config.discord.cdnBase, me),
     });
