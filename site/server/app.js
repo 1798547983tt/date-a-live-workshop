@@ -130,11 +130,11 @@ export function createApp(config, existingDb = null) {
     if (pathname.startsWith('/media/avatars/')) {
       if (serveStaticFile(res, avatarsDir, pathname.slice('/media/avatars/'.length), { 'Cache-Control': 'public, max-age=86400' })) return;
     }
-    // 本地开场建档预览页（仅本机生成预览时存在，放行与酒馆 0 楼一致的 data: 与内联脚本及同源工坊 iframe）
-    if (pathname === '/opening-preview.html') {
+    // 本地开场建档与视觉方案预览页（仅本机生成预览时存在，放行内联与 data: 脚本及同源工坊 iframe）
+    if (pathname === '/opening-preview.html' || /^\/design-[123]\.html$/.test(pathname)) {
       const previewCsp =
         "default-src 'self'; script-src 'self' 'unsafe-inline' data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://birdimage.kdns.fr; connect-src 'self'; font-src 'self' data:; frame-src 'self'";
-      if (serveStaticFile(res, config.staticRoot, 'opening-preview.html', { 'Content-Security-Policy': previewCsp })) return;
+      if (serveStaticFile(res, config.staticRoot, pathname.slice(1), { 'Content-Security-Policy': previewCsp })) return;
     }
     // 前端静态资源
     if (pathname !== '/' && serveStaticFile(res, config.staticRoot, pathname.slice(1))) return;

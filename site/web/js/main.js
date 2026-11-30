@@ -1,4 +1,4 @@
-// 创意工坊单页主控外壳：左侧目录栏、顶栏实时检索、移动端横向胶囊导航、深浅色切换、宿主桥接握手。
+// 方案 2 · 灵装画廊主控外壳：全幅画廊顶栏、顶部 17 精灵内置头像共振筛选带、灵力色动态主题同步与宿主桥接握手。
 import { $, $$, esc, icon } from './lib/dom.js';
 import { api } from './lib/api.js';
 import { authState, initAuth, onAuthChange, openLoginDialog } from './lib/auth.js';
@@ -10,16 +10,36 @@ import { renderImports } from './views/imports.js';
 import { renderOriginal } from './views/original.js';
 import { renderStudio } from './views/studio.js';
 import { renderWork } from './views/work.js';
-import { SECTION_LABEL, SECTION_ORDER, WB_CATEGORIES } from '/shared/parts.js';
+import { BUILTIN_AVATARS, BUILTIN_SPIRITS } from '/shared/card-catalog.js';
+import { SECTION_LABEL, SECTION_ORDER } from '/shared/parts.js';
 
-const SECTION_ICONS = {
-  spirit: 'user',
-  save: 'bookmark',
-  art: 'image',
-  worldbook: 'book',
-  regex: 'code',
-  script: 'terminal',
-};
+// 构建 17 位去重内置精灵筛选带（合并八舞姐妹，按人气与原作顺序排列，使用卡内真实 WebP 头像）
+const RIBBON_ORDER = [
+  '时崎狂三', '夜刀神十香', '五河琴里', '鸢一折纸', '冰芽川四糸乃', '诱宵美九',
+  '星宫六喰', '镜野七罪', '八舞耶俱矢', '本条二亚', '崇宫澪',
+  '园神凛祢', '园神凛绪', '莲', '或守鞠亚', '或守鞠奈', '万由里',
+];
+
+const SPIRIT_RIBBON_LIST = RIBBON_ORDER.map(fullName => {
+  const sp = BUILTIN_SPIRITS.find(s => s.name === fullName);
+  const av = BUILTIN_AVATARS.find(a => a.roleName === fullName) || BUILTIN_AVATARS[0];
+  const displayName = fullName === '八舞耶俱矢' ? '八舞姐妹' : fullName === '冰芽川四糸乃' ? '四糸乃' : fullName;
+  const queryKey =
+    fullName === '八舞耶俱矢'
+      ? '八舞'
+      : fullName === '冰芽川四糸乃'
+        ? '四糸乃'
+        : fullName.length >= 3
+          ? fullName.slice(-2)
+          : fullName;
+  return {
+    key: queryKey,
+    name: displayName,
+    fullName,
+    color: sp?.color || '#9d8041',
+    ava: av?.artPath || '',
+  };
+}).filter(x => x.ava);
 
 const appCtx = {
   stats: null,
@@ -44,76 +64,20 @@ let searchDebounce = null;
 
 function renderChrome() {
   const { pathname, query } = currentRoute();
-  const activeSection = pathname === '/' ? query.get('section') || '' : '';
-  const activeCategory = pathname === '/' ? query.get('category') || '' : '';
-  const activeSort = query.get('sort') || 'updated';
-  const activeQ = query.get('q') || '';
-  const secCounts = appCtx.stats?.sections || {};
-  const installedCount = Object.keys(appCtx.hostStatus?.installed || {}).length;
-
-  // 1. 左侧桌面目录（Linear / Apple Notes 风格）
-  const sidebar = $('#sidebar');
-  sidebar.innerHTML = `
-    <a data-nav href="${esc(buildHref('/'))}" class="ws-brand">
-      <span class="ws-brand-mark">${icon('spark')}</span>
-      <span>约战 · 创意工坊</span>
-    </a>
-
-    <nav class="ws-nav-group" aria-label="主分类">
-      <a data-nav href="${esc(buildHref('/'))}" class="ws-nav-item ${pathname === '/' && !activeSection ? 'is-active' : ''}">
-        <span class="ws-nav-left">${icon('grid')}<span>全部作品</span></span>
-        <span class="ws-nav-count">${appCtx.stats?.works ?? ''}</span>
-      </a>
-      ${SECTION_ORDER.map(sec => {
-        const isAct = pathname === '/' && activeSection === sec;
-        const subCats =
-          sec === 'worldbook' && isAct
-            ? WB_CATEGORIES.map(
-                cat => `
-              <a data-nav href="${esc(buildHref('/', { section: 'worldbook', category: cat }))}" class="ws-nav-item is-sub ${activeCategory === cat ? 'is-active' : ''}">
-                <span class="ws-nav-left"><span>${esc(cat)}</span></span>
-                <span class="ws-nav-count">${appCtx.stats?.categories?.[cat] ?? ''}</span>
-              </a>`,
-              ).join('')
-            : '';
-        return `
-          <a data-nav href="${esc(buildHref('/', { section: sec }))}" class="ws-nav-item ${isAct && !activeCategory ? 'is-active' : ''}">
-            <span class="ws-nav-left">${icon(SECTION_ICONS[sec])}<span>${esc(SECTION_LABEL[sec])}</span></span>
-            <span class="ws-nav-count">${secCounts[sec] ?? ''}</span>
-          </a>${subCats}`;
-      }).join('')}
-    </nav>
-
-    <div class="ws-nav-sep"></div>
-
-    <nav class="ws-nav-group" aria-label="工具与管理">
-      <a data-nav href="${esc(buildHref('/imports'))}" class="ws-nav-item ${pathname === '/imports' ? 'is-active' : ''}">
-        <span class="ws-nav-left">${icon('download')}<span>${embedded ? '已导入与我的' : '我的空间'}</span></span>
-        <span class="ws-nav-count">${installedCount || ''}</span>
-      </a>
-      <a data-nav href="${esc(buildHref('/original'))}" class="ws-nav-item ${pathname === '/original' ? 'is-active' : ''}">
-        <span class="ws-nav-left">${icon('book')}<span>原版目录</span></span>
-        <span class="ws-nav-count">${esc(appCtx.stats?.original?.label || 'v1.6')}</span>
-      </a>
-      ${
-        authState.user?.role === 'admin'
-          ? `<a data-nav href="${esc(buildHref('/admin'))}" class="ws-nav-item ${pathname === '/admin' ? 'is-active' : ''}">
-              <span class="ws-nav-left">${icon('shield')}<span>站长后台</span></span>
-            </a>`
-          : ''
-      }
-    </nav>
-
-    <div class="ws-side-foot">
-      <span>免登录浏览与导入</span>
-    </div>`;
-
-  // 2. 顶部工具栏
-  const topbar = $('#topbar');
   const isHome = pathname === '/';
-  const isDark = document.documentElement.dataset.theme !== 'light';
+  const activeSection = isHome ? query.get('section') || '' : '';
+  const activeSpirit = isHome ? query.get('spirit') || '' : '';
+  const activeQ = query.get('q') || '';
+  const activeSort = query.get('sort') || 'updated';
+  const installedCount = Object.keys(appCtx.hostStatus?.installed || {}).length;
+  const isDark = document.documentElement.dataset.theme === 'dark';
   const user = authState.user;
 
+  // 根据选中的精灵平滑同步全页点缀色（未选时回归原卡古金色）
+  const matchedRibbon = SPIRIT_RIBBON_LIST.find(s => s.key === activeSpirit);
+  document.documentElement.style.setProperty('--accent', matchedRibbon ? matchedRibbon.color : isDark ? '#dfc07c' : '#9d8041');
+
+  // 1. 顶部画廊导航栏
   const userHtml = user
     ? `<a data-nav href="${esc(buildHref('/imports'))}" class="ws-user-btn" title="${esc(user.name)}">
         ${
@@ -125,57 +89,79 @@ function renderChrome() {
       </a>`
     : `<button type="button" class="btn" id="btnTopLogin">登录</button>`;
 
+  const topbar = $('#topbar');
   topbar.innerHTML = `
-    <a data-nav href="${esc(buildHref('/'))}" class="ws-mbrand">
-      <span class="ws-brand-mark">${icon('spark')}</span>
-      <span>创意工坊</span>
-    </a>
-
-    ${
-      isHome
-        ? `<div class="ws-search">
-            ${icon('search')}
-            <input id="globalSearchInp" type="search" placeholder="搜索角色、标题、作者…" value="${esc(activeQ)}" autocomplete="off">
-          </div>
-          <div class="ws-sorts" role="tablist" aria-label="排序">
-            ${[
-              ['updated', '最近更新'],
-              ['downloads', '最多导入'],
-              ['likes', '最多赞'],
-              ['new', '最新'],
-            ]
-              .map(
-                ([k, label]) =>
-                  `<button type="button" data-sort="${k}" class="${activeSort === k ? 'is-active' : ''}">${label}</button>`,
-              )
-              .join('')}
-          </div>`
-        : ''
-    }
-
-    <div class="ws-top-right">
-      <button type="button" class="btn icon-only" id="btnThemeToggle" title="切换深色/浅色外观" aria-label="切换深色或浅色外观">
-        ${icon(isDark ? 'sun' : 'moon')}
-      </button>
-      ${userHtml}
-      <a data-nav href="${esc(buildHref('/new'))}" class="btn primary">
-        ${icon('plus')}<span>发布</span>
+    <div class="ws-header-in">
+      <a data-nav href="${esc(buildHref('/'))}" class="ws-logo">
+        <span class="ws-logo-dia" aria-hidden="true"></span>
+        <span>约战 · 创意工坊</span>
       </a>
+
+      <nav class="ws-nav-tabs" aria-label="工坊分类">
+        <a data-nav href="${esc(buildHref('/'))}" class="${isHome && !activeSection ? 'is-active' : ''}">全部</a>
+        ${SECTION_ORDER.map(
+          sec =>
+            `<a data-nav href="${esc(buildHref('/', { section: sec }))}" class="${isHome && activeSection === sec ? 'is-active' : ''}">${esc(SECTION_LABEL[sec])}</a>`,
+        ).join('')}
+        <a data-nav href="${esc(buildHref('/imports'))}" class="${pathname === '/imports' ? 'is-active' : ''}">
+          ${embedded ? '已导入' : '我的'}${installedCount ? `<span class="ws-nav-pill-cnt">${installedCount}</span>` : ''}
+        </a>
+        <a data-nav href="${esc(buildHref('/original'))}" class="${pathname === '/original' ? 'is-active' : ''}">原版</a>
+        ${user?.role === 'admin' ? `<a data-nav href="${esc(buildHref('/admin'))}" class="${pathname === '/admin' ? 'is-active' : ''}">后台</a>` : ''}
+      </nav>
+
+      <div class="ws-search">
+        ${icon('search')}
+        <input id="globalSearchInp" type="search" placeholder="搜索精灵、标题、作者…" value="${esc(activeQ)}" autocomplete="off">
+      </div>
+
+      <div class="ws-top-right">
+        <button type="button" class="btn icon-only" id="btnThemeToggle" title="切换宣纸昼色 / 星夜深色" aria-label="切换昼夜外观">
+          ${icon(isDark ? 'sun' : 'moon')}
+        </button>
+        ${userHtml}
+        <a data-nav href="${esc(buildHref('/new'))}" class="btn primary">
+          ${icon('plus')}<span>发布</span>
+        </a>
+      </div>
     </div>`;
 
-  // 3. 移动端横向分类胶囊条（< 768px 显示）
-  const mobileNav = $('#mobileNav');
-  mobileNav.innerHTML = `
-    <a data-nav href="${esc(buildHref('/'))}" class="${pathname === '/' && !activeSection ? 'is-active' : ''}">全部</a>
-    ${SECTION_ORDER.map(
-      sec =>
-        `<a data-nav href="${esc(buildHref('/', { section: sec }))}" class="${pathname === '/' && activeSection === sec ? 'is-active' : ''}">${esc(SECTION_LABEL[sec])}</a>`,
-    ).join('')}
-    <a data-nav href="${esc(buildHref('/imports'))}" class="${pathname === '/imports' ? 'is-active' : ''}">${embedded ? '已导入' : '我的'}</a>
-    <a data-nav href="${esc(buildHref('/original'))}" class="${pathname === '/original' ? 'is-active' : ''}">原版</a>
-    ${authState.user?.role === 'admin' ? `<a data-nav href="${esc(buildHref('/admin'))}" class="${pathname === '/admin' ? 'is-active' : ''}">后台</a>` : ''}`;
+  // 2. 首页顶部 17 精灵内置高清头像筛选带（内页自动收起保持专注）
+  const ribbonWrap = $('#spiritRibbonWrap');
+  const ribbon = $('#spiritRibbon');
+  if (isHome) {
+    ribbonWrap.hidden = false;
+    ribbon.innerHTML =
+      `<button type="button" class="ws-sp-node ${!activeSpirit ? 'is-active' : ''}" data-ribbon-sp="">
+        <span class="ws-sp-all">全</span>
+        <span class="ws-sp-label">全部精灵</span>
+      </button>` +
+      SPIRIT_RIBBON_LIST.map(
+        s => `
+        <button type="button" class="ws-sp-node ${activeSpirit === s.key ? 'is-active' : ''}" style="--sp-c:${s.color}" data-ribbon-sp="${esc(s.key)}">
+          <span class="ws-sp-ring"><img src="${esc(s.ava)}" alt="${esc(s.name)}" loading="lazy"></span>
+          <span class="ws-sp-label">${esc(s.name)}</span>
+        </button>`,
+      ).join('');
 
-  // 顶栏交互绑定
+    $$('[data-ribbon-sp]', ribbon).forEach(btn => {
+      btn.onclick = () => {
+        const nextSp = btn.dataset.ribbonSp;
+        navigate('/', {
+          query: {
+            section: activeSection,
+            spirit: nextSp,
+            q: activeQ,
+            sort: activeSort === 'updated' ? '' : activeSort,
+          },
+        });
+      };
+    });
+  } else {
+    ribbonWrap.hidden = true;
+  }
+
+  // 顶栏事件绑定
   $('#btnThemeToggle', topbar)?.addEventListener('click', () => {
     window.__dalToggleTheme?.();
     renderChrome();
@@ -188,29 +174,15 @@ function renderChrome() {
     clearTimeout(searchDebounce);
     searchDebounce = setTimeout(() => {
       navigate('/', {
-        replace: true,
+        replace: pathname === '/',
         query: {
           section: activeSection,
-          category: activeCategory,
+          spirit: activeSpirit,
           sort: activeSort === 'updated' ? '' : activeSort,
           q: sInp.value.trim(),
         },
       });
     }, 220);
-  });
-
-  $$('[data-sort]', topbar).forEach(btn => {
-    btn.onclick = () => {
-      const nextSort = btn.dataset.sort;
-      navigate('/', {
-        query: {
-          section: activeSection,
-          category: activeCategory,
-          q: activeQ,
-          sort: nextSort === 'updated' ? '' : nextSort,
-        },
-      });
-    };
   });
 }
 
@@ -223,6 +195,7 @@ async function dispatchRoute() {
     await renderHome(view, {
       section: query.get('section') || '',
       category: query.get('category') || '',
+      spirit: query.get('spirit') || '',
       q: query.get('q') || '',
       sort: query.get('sort') || 'updated',
       page: Math.max(1, Number(query.get('page')) || 1),
@@ -263,7 +236,15 @@ async function dispatchRoute() {
     return;
   }
 
-  await renderHome(view, { section: '', category: '', q: '', sort: 'updated', page: 1, hostStatus: appCtx.hostStatus });
+  await renderHome(view, {
+    section: '',
+    category: '',
+    spirit: '',
+    q: '',
+    sort: 'updated',
+    page: 1,
+    hostStatus: appCtx.hostStatus,
+  });
 }
 
 async function boot() {

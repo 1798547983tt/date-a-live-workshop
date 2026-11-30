@@ -5,6 +5,7 @@
 /site/dist/
 /opening/dist/
 /site/web/opening-preview.html
+/site/web/design-*.html
 
 # 严禁入库：环境变量、密钥、证书、SSH 与部署私密配置
 .env

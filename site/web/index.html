@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="dark light">
+  <meta name="color-scheme" content="light dark">
   <title>约会大作战 · 创意工坊</title>
   <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
+  <div class="ws-stars" aria-hidden="true"></div>
   <div id="app" class="ws-shell">
-    <aside id="sidebar" class="ws-side" aria-label="目录"></aside>
-    <div class="ws-main">
-      <header id="topbar" class="ws-top"></header>
-      <div id="mobileNav" class="ws-mnav" aria-label="分类切换"></div>
-      <main id="view" class="ws-view"></main>
-    </div>
+    <header id="topbar" class="ws-header"></header>
+    <section id="spiritRibbonWrap" class="ws-ribbon-wrap" aria-label="按卡内精灵筛选" hidden>
+      <div id="spiritRibbon" class="ws-ribbon"></div>
+    </section>
+    <main id="view" class="ws-view"></main>
   </div>
   <div id="toastRoot" class="ws-toasts" aria-live="polite"></div>
   <dialog id="loginDialog" class="ws-dialog"></dialog>

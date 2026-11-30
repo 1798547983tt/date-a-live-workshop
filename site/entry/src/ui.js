@@ -29,10 +29,10 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
       padding: 0 !important;
       border: 0 !important;
       z-index: 2147483000 !important;
-      background: rgba(10, 11, 14, 0.78) !important;
+      background: rgba(248, 246, 240, 0.86) !important;
       backdrop-filter: blur(10px) !important;
       display: none !important;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
     }
     :host(.is-open) {
       display: flex !important;
@@ -44,17 +44,17 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
       height: 100%;
       display: flex;
       flex-direction: column;
-      background: #0a0b0e;
-      color: #f3f4f6;
+      background: #f8f6f0;
+      color: #19191b;
     }
     .bar {
       height: 40px;
-      padding: 0 12px;
+      padding: 0 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      background: #101217;
-      border-bottom: 1px solid rgba(255,255,255,0.08);
+      background: #efeae0;
+      border-bottom: 1px solid rgba(157, 128, 65, 0.28);
       font-size: 13px;
       flex-shrink: 0;
     }
@@ -62,19 +62,19 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
     .bar-btn {
       height: 28px;
       padding: 0 10px;
-      border-radius: 6px;
-      border: 1px solid rgba(255,255,255,0.14);
-      background: #161920;
-      color: #f3f4f6;
+      border-radius: 4px;
+      border: 1px solid rgba(157, 128, 65, 0.4);
+      background: #fffefb;
+      color: #19191b;
       font-size: 12px;
       cursor: pointer;
     }
-    .bar-btn:hover { background: #1f232d; }
+    .bar-btn:hover { border-color: #9d8041; background: #f8f6f0; }
     iframe {
       flex: 1;
       width: 100%;
       border: 0;
-      background: #0a0b0e;
+      background: #f8f6f0;
     }
     .offline {
       display: none;
@@ -90,7 +90,7 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
     .modal-mask {
       position: absolute;
       inset: 0;
-      background: rgba(0,0,0,0.62);
+      background: rgba(18, 17, 15, 0.56);
       display: none;
       place-items: center;
       padding: 16px;
@@ -99,24 +99,25 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
     .modal-mask.is-open { display: grid; }
     .modal {
       width: min(440px, 100%);
-      padding: 18px;
-      border-radius: 12px;
-      background: #161920;
-      border: 1px solid rgba(255,255,255,0.16);
-      box-shadow: 0 16px 40px rgba(0,0,0,0.55);
+      padding: 18px 20px;
+      border-radius: 8px;
+      background: #fffefb;
+      color: #19191b;
+      border: 1px solid rgba(157, 128, 65, 0.45);
+      box-shadow: 0 20px 52px rgba(15, 13, 10, 0.3);
       font-size: 13.5px;
-      line-height: 1.55;
+      line-height: 1.6;
     }
     .modal h3 { margin: 0 0 8px; font-size: 16px; }
-    .modal ul { margin: 8px 0 14px; padding-left: 18px; color: #d1d5db; font-size: 13px; }
+    .modal ul { margin: 8px 0 14px; padding-left: 18px; color: #504d46; font-size: 13px; }
     .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
     .btn-primary {
       height: 34px;
       padding: 0 14px;
-      border-radius: 8px;
-      border: 0;
-      background: #f3f4f6;
-      color: #0a0b0e;
+      border-radius: 4px;
+      border: 1px solid #1c1c1f;
+      background: #1c1c1f;
+      color: #f6f3eb;
       font-weight: 600;
       cursor: pointer;
     }
