@@ -39,7 +39,11 @@ function enrichWorkVisual(w) {
   }
 
   const heroBg = BUILTIN_MAP_COVERS[1] || BUILTIN_MAP_COVERS[0];
-  return { color, sigil, strip: strip.slice(0, 3), heroBg };
+  const standeeHit = String(w.cover || '').startsWith('/art/opening-preview/')
+    ? BUILTIN_SPIRITS.find(s => s.previewArt === w.cover)
+    : null;
+  const focus = standeeHit?.previewFocus || 'center 18%';
+  return { color, sigil, strip: strip.slice(0, 3), heroBg, focus };
 }
 
 export async function renderHome(container, state) {
@@ -161,7 +165,7 @@ export async function renderHome(container, state) {
       return `
         <a data-nav href="${esc(href)}" class="ws-card" style="--sp-c:${vis.color};--i:${idx}">
           <div class="ws-card-media">
-            <img class="ws-cover-img" src="${esc(w.cover)}" alt="${esc(w.title)}" loading="lazy">
+            <img class="ws-cover-img" src="${esc(w.cover)}" style="object-position:${esc(vis.focus)}" alt="${esc(w.title)}" loading="lazy">
             ${
               vis.strip.length
                 ? `<div class="ws-card-strip">${vis.strip.map(u => `<img src="${esc(u)}" alt="" loading="lazy">`).join('')}</div>`

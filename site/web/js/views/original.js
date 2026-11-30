@@ -26,17 +26,29 @@ export async function renderOriginal(container) {
         <div class="ws-grid">
           ${spirits
             .filter(s => !filterText || s.name.includes(filterText) || (s.angelName || '').includes(filterText) || (s.sigil || '').toLowerCase().includes(filterText.toLowerCase()))
-            .map(s => {
-              const fallbackAv = BUILTIN_AVATARS.find(a => a.roleName === s.name)?.artPath || BUILTIN_MAP_COVERS[0];
+            .map((s, idx) => {
+              const roleAvs = BUILTIN_AVATARS.filter(a => a.roleName === s.name).slice(0, 3);
+              const coverSrc = s.previewArt || roleAvs[0]?.artPath || BUILTIN_MAP_COVERS[0];
+              const focus = s.previewArt ? s.previewFocus || '70% 28%' : 'center 18%';
               return `
-                <div class="ws-card">
+                <div class="ws-card" style="--sp-c:${esc(s.color || '#9d8041')};--i:${idx}">
                   <div class="ws-card-media">
-                    <img src="${esc(s.previewArt || fallbackAv)}" alt="${esc(s.name)}" loading="lazy">
+                    ${s.sigil ? `<span class="ws-card-sigil">${esc(s.sigil)}</span>` : ''}
+                    <img class="ws-cover-img" src="${esc(coverSrc)}" style="object-position:${esc(focus)}" alt="${esc(s.name)}" loading="lazy">
+                    ${
+                      roleAvs.length
+                        ? `<div class="ws-card-strip">${roleAvs.map(a => `<img src="${esc(a.artPath)}" alt="${esc(a.variant)}" title="${esc(a.variant)}" loading="lazy">`).join('')}</div>`
+                        : ''
+                    }
                     <span class="ws-card-badge">${esc(s.rank || s.sigil || '')}</span>
                   </div>
                   <div class="ws-card-body">
+                    <div class="ws-card-kicker">
+                      <span>${esc(s.angelName || '精灵')}</span>
+                      <span>${esc(s.angelLatin || s.sigil || '')}</span>
+                    </div>
                     <h3 class="ws-card-title">${esc(s.name)}</h3>
-                    <p class="ws-card-desc">${esc([s.sigil, s.angelName, s.angelLatin].filter(Boolean).join(' · '))}</p>
+                    <p class="ws-card-desc">${esc([s.rank, s.sigil, s.angelName ? `显现天使〈${s.angelName}〉` : '树外之灵'].filter(Boolean).join(' · '))}</p>
                   </div>
                 </div>`;
             })

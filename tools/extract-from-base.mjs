@@ -74,8 +74,14 @@ vm.runInNewContext(runtimeModulesJs, vmCtx);
 const catalog = vmCtx.globalThis.DALOpeningCatalog;
 
 const builtinSpirits = catalog.SPIRITS.map((s, idx) => {
-  const tp = catalog.treePortrait(idx);
+  const tp = catalog.treePortrait(idx) || (idx === 8 ? catalog.treePortrait(9) : null);
   const angel = catalog.ANGEL_ICONS?.[idx] ?? null;
+  let previewFocus = '68% 24%';
+  if (Array.isArray(tp?.frame) && tp.frame[0] > 0 && tp.frame[1] > 0) {
+    const fx = idx === 8 ? 38 : idx === 9 ? 68 : Math.round(((tp.frame[6] || tp.frame[2]) / tp.frame[0]) * 100);
+    const fy = Math.round((tp.frame[3] / tp.frame[1]) * 100);
+    previewFocus = `${Math.min(88, Math.max(15, fx))}% ${Math.min(65, Math.max(12, fy))}%`;
+  }
   return {
     index: idx,
     name: s[0],
@@ -83,6 +89,7 @@ const builtinSpirits = catalog.SPIRITS.map((s, idx) => {
     rank: s[2],
     color: s[3],
     previewArt: tp?.previewFile ? `/art/${tp.previewFile}` : null,
+    previewFocus,
     angelName: angel?.n ?? null,
     angelLatin: angel?.l ?? null,
   };

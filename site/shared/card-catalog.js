@@ -21,6 +21,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "零番",
     "color": "#899caf",
     "previewArt": "/art/opening-preview/mio.webp",
+    "previewFocus": "72% 28%",
     "angelName": "万象圣堂",
     "angelLatin": "AIN SOPH AUR"
   },
@@ -31,6 +32,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "一番",
     "color": "#718cab",
     "previewArt": "/art/opening-preview/origami.webp",
+    "previewFocus": "72% 28%",
     "angelName": "灭绝天使",
     "angelLatin": "METATRON"
   },
@@ -41,6 +43,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "二番",
     "color": "#63878e",
     "previewArt": "/art/opening-preview/nia.webp",
+    "previewFocus": "72% 28%",
     "angelName": "嗫告篇帙",
     "angelLatin": "RATZIEL"
   },
@@ -51,6 +54,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "三番",
     "color": "#963e4a",
     "previewArt": "/art/opening-preview/kurumi.webp",
+    "previewFocus": "69% 28%",
     "angelName": "刻刻帝",
     "angelLatin": "ZAFKIEL"
   },
@@ -61,6 +65,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "四番",
     "color": "#56a0b5",
     "previewArt": "/art/opening-preview/yoshino.webp",
+    "previewFocus": "72% 28%",
     "angelName": "冰结傀儡",
     "angelLatin": "ZADKIEL"
   },
@@ -71,6 +76,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "五番",
     "color": "#b94b3e",
     "previewArt": "/art/opening-preview/kotori.webp",
+    "previewFocus": "72% 28%",
     "angelName": "灼烂歼鬼",
     "angelLatin": "CAMAEL"
   },
@@ -81,6 +87,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "六番",
     "color": "#b39755",
     "previewArt": "/art/opening-preview/mukuro.webp",
+    "previewFocus": "59% 28%",
     "angelName": "封解主",
     "angelLatin": "MICHAEL"
   },
@@ -91,6 +98,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "七番",
     "color": "#4c936c",
     "previewArt": "/art/opening-preview/natsumi.webp",
+    "previewFocus": "72% 28%",
     "angelName": "赝造魔女",
     "angelLatin": "HANIEL"
   },
@@ -100,7 +108,8 @@ export const BUILTIN_SPIRITS = [
     "sigil": "BERSERK",
     "rank": "八番",
     "color": "#be7c42",
-    "previewArt": null,
+    "previewArt": "/art/opening-preview/yamai-sisters.webp",
+    "previewFocus": "38% 27%",
     "angelName": "飓风骑士",
     "angelLatin": "RAPHAEL"
   },
@@ -111,6 +120,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "八番",
     "color": "#b48954",
     "previewArt": "/art/opening-preview/yamai-sisters.webp",
+    "previewFocus": "68% 27%",
     "angelName": "飓风骑士",
     "angelLatin": "RAPHAEL"
   },
@@ -121,6 +131,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "九番",
     "color": "#8e83bf",
     "previewArt": "/art/opening-preview/miku.webp",
+    "previewFocus": "64% 28%",
     "angelName": "破军歌姬",
     "angelLatin": "GABRIEL"
   },
@@ -131,6 +142,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "十番",
     "color": "#7560b6",
     "previewArt": "/art/opening-preview/tohka.webp",
+    "previewFocus": "72% 28%",
     "angelName": "鏖杀公",
     "angelLatin": "SANDALPHON"
   },
@@ -141,6 +153,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "S",
     "color": "#bf819d",
     "previewArt": "/art/opening-preview/rinne.webp",
+    "previewFocus": "72% 28%",
     "angelName": null,
     "angelLatin": null
   },
@@ -151,6 +164,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "",
     "color": "#c45b91",
     "previewArt": "/art/opening-preview/rio.webp",
+    "previewFocus": "70% 28%",
     "angelName": null,
     "angelLatin": null
   },
@@ -161,6 +175,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "",
     "color": "#815c9e",
     "previewArt": "/art/opening-preview/ren.webp",
+    "previewFocus": "72% 28%",
     "angelName": null,
     "angelLatin": null
   },
@@ -171,6 +186,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "",
     "color": "#8ba9b4",
     "previewArt": "/art/opening-preview/maria.webp",
+    "previewFocus": "71% 28%",
     "angelName": null,
     "angelLatin": null
   },
@@ -181,6 +197,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "",
     "color": "#646675",
     "previewArt": "/art/opening-preview/marina.webp",
+    "previewFocus": "66% 28%",
     "angelName": null,
     "angelLatin": null
   },
@@ -191,6 +208,7 @@ export const BUILTIN_SPIRITS = [
     "rank": "",
     "color": "#b2955e",
     "previewArt": "/art/opening-preview/mayuri.webp",
+    "previewFocus": "72% 28%",
     "angelName": null,
     "angelLatin": null
   }
