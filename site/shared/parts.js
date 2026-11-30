@@ -1,0 +1,599 @@
+// 七种原子部件（spirit / save / avatar / cg / entry / regex / script）与六大浏览分区同源契约。
+import {
+  BUILTIN_AVATARS,
+  BUILTIN_CANON_NAMES,
+  BUILTIN_MAP_COVERS,
+  BUILTIN_SPIRITS,
+  CORE_RULE_ENTRY_NAMES,
+  CORE_SCRIPT_IDS,
+  CORE_SCRIPT_NAMES,
+  ENTRY_SCRIPT_ID,
+  ENTRY_SCRIPT_NAME,
+  OPENING_REGEX_ID,
+  OPENING_REGEX_NAME,
+  PROTECTED_OPENING_ENTRY_NAMES,
+  REPLACE_ONLY_ENTRY_NAMES,
+} from './card-catalog.js';
+
+export const KINDS = ['spirit', 'save', 'avatar', 'cg', 'entry', 'regex', 'script'];
+export const OPS = ['add', 'replace', 'disable'];
+
+export const KIND_OPS = {
+  spirit: ['add'],
+  save: ['add'],
+  avatar: ['add', 'replace'],
+  cg: ['add', 'replace'],
+  entry: ['add', 'replace', 'disable'],
+  regex: ['add', 'replace', 'disable'],
+  script: ['add', 'replace', 'disable'],
+};
+
+export const KIND_LABEL = {
+  spirit: '角色',
+  save: '存档',
+  avatar: '头像',
+  cg: '插画',
+  entry: '条目',
+  regex: '正则',
+  script: '脚本',
+};
+
+export const OP_LABEL = {
+  add: '新添',
+  replace: '替换',
+  disable: '停用',
+};
+
+export const SECTION_ORDER = ['spirit', 'save', 'art', 'worldbook', 'regex', 'script'];
+export const SECTION_LABEL = {
+  spirit: '角色',
+  save: '开局存档',
+  art: '图包',
+  worldbook: '世界书',
+  regex: '正则',
+  script: '脚本',
+};
+
+export const KIND_SECTION = {
+  spirit: 'spirit',
+  save: 'save',
+  avatar: 'art',
+  cg: 'art',
+  entry: 'worldbook',
+  regex: 'regex',
+  script: 'script',
+};
+
+export const WB_CATEGORIES = ['角色与能力', '剧情', '地点与设定', '其他'];
+
+export const POWER_TIERS = ['', 'E', 'D', 'C', 'B-A', 'AA-AAA', 'S'];
+export const ROMANCE_STAGES = ['陌生', '戒备', '相识', '熟络', '心动', '告白', '恋人'];
+export const CG_RATINGS = ['safe', 'ecchi', 'nsfw'];
+
+export const LIMITS = {
+  name: 200,
+  keys: 500,
+  entryContent: 10_000_000,
+  regexFind: 200_000,
+  regexReplace: 20_000_000,
+  scriptContent: 100_000_000,
+  scriptData: 10_000_000,
+  spiritText: 4_000,
+};
+
+export class PartError extends Error {}
+
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const HASH64 = /^[0-9a-f]{64}$/;
+
+export function oneLine(v, max = 200) {
+  return String(v ?? '')
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+function text(v, max, what) {
+  const s = v == null ? '' : typeof v === 'string' ? v : String(v);
+  if (s.length > max) throw new PartError(`${what}超过长度上限（${s.length} > ${max}）`);
+  return s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+}
+
+function noTemplateMacro(s, what) {
+  if (/\{\{|<%/.test(s)) throw new PartError(`${what}不能包含模板指令（{{ 或 <%）`);
+  return s;
+}
+
+function int(v, min, max, fallback) {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
+}
+
+const positiveOrNull = v => {
+  const n = int(v, 0, 1_000_000, 0);
+  return n > 0 ? n : null;
+};
+
+/** 世界书条目分类（用于筛选） */
+export function categorizeEntry(name) {
+  const s = String(name ?? '').trim();
+  if (/^\[(?:角色|能力)\]/.test(s)) return '角色与能力';
+  if (/^\[剧情\]/.test(s)) return '剧情';
+  if (/^\[(?:地点|设定|武装|组织)\]/.test(s)) return '地点与设定';
+  return '其他';
+}
+
+/** 保护规则校验：拦截 [本局] 5 槽与入口脚本本身，限制剧情/主角条禁停用 */
+export function checkTargetGuard(kind, op, nameOrId, altName = '') {
+  if (kind === 'entry') {
+    const nm = String(nameOrId ?? '').trim();
+    if (PROTECTED_OPENING_ENTRY_NAMES.has(nm) || /^\[本局\]/.test(nm)) {
+      throw new PartError(`「${nm}」属于本局动态预留槽，工坊作品不能新增、替换或停用它`);
+    }
+    if (op === 'disable' && REPLACE_ONLY_ENTRY_NAMES.has(nm)) {
+      throw new PartError(`「${nm}」由原卡按剧情路线动态开关，只允许替换正文，不能停用`);
+    }
+  }
+  if (kind === 'script') {
+    const id = String(nameOrId ?? '').trim();
+    const nm = String(altName ?? '').trim();
+    if (id === ENTRY_SCRIPT_ID || nm === ENTRY_SCRIPT_NAME || id === ENTRY_SCRIPT_NAME) {
+      throw new PartError(`不能新增、替换或停用「${ENTRY_SCRIPT_NAME}」入口脚本本身`);
+    }
+  }
+}
+
+/** 是否触碰了核心引擎条目/脚本/开场正则（用于在导入确认框显著标黄提醒） */
+export function isCoreTarget(kind, op, targetKey, targetName = '') {
+  if (op === 'add') return false;
+  if (kind === 'entry') return CORE_RULE_ENTRY_NAMES.has(targetKey) || CORE_RULE_ENTRY_NAMES.has(targetName);
+  if (kind === 'script') return CORE_SCRIPT_IDS.has(targetKey) || CORE_SCRIPT_NAMES.has(targetName) || CORE_SCRIPT_NAMES.has(targetKey);
+  if (kind === 'regex') return targetKey === OPENING_REGEX_ID || targetName === OPENING_REGEX_NAME;
+  return false;
+}
+
+export const avatarKey = (roleName, variant = '') => `${oneLine(roleName, 48)}|${oneLine(variant, 24)}`;
+
+// --- 1. 原创精灵（spirit） ---
+export function normalizeSpirit(raw) {
+  if (!isObj(raw)) throw new PartError('角色资料格式不对');
+  const name = noTemplateMacro(oneLine(raw.name ?? raw.姓名, 24), '角色姓名');
+  if (!name) throw new PartError('请填写角色姓名');
+  if (BUILTIN_CANON_NAMES.has(name)) {
+    throw new PartError(`原创精灵不能与原作角色「${name}」重名（如需修改原作角色请使用世界书替换或头像包）`);
+  }
+  const fields = {
+    codename: noTemplateMacro(oneLine(raw.codename ?? raw.识别代号, 32), '识别代号'),
+    angel: noTemplateMacro(oneLine(raw.angel ?? raw.天使名称 ?? raw.天使, 48), '天使名称'),
+    dress: noTemplateMacro(oneLine(raw.dress ?? raw.灵装描述 ?? raw.灵装, 80), '灵装描述'),
+    appearance: noTemplateMacro(text(raw.appearance ?? raw.外貌, LIMITS.spiritText, '外貌').trim(), '外貌'),
+    personality: noTemplateMacro(text(raw.personality ?? raw.性格, LIMITS.spiritText, '性格').trim(), '性格'),
+    background: noTemplateMacro(text(raw.background ?? raw.背景, LIMITS.spiritText, '背景').trim(), '背景'),
+    ability: noTemplateMacro(text(raw.ability ?? raw.核心能力 ?? raw.能力, LIMITS.spiritText, '核心能力').trim(), '核心能力'),
+    limit: noTemplateMacro(text(raw.limit ?? raw.限制或代价 ?? raw.代价, LIMITS.spiritText, '限制或代价').trim(), '限制或代价'),
+  };
+  if (![fields.appearance, fields.personality, fields.background, fields.ability, fields.limit].some(Boolean)) {
+    throw new PartError(`角色「${name}」至少需要填写一项设定（外貌、性格、背景、核心能力或限制）`);
+  }
+  const powerTier = POWER_TIERS.includes(String(raw.powerTier ?? '')) ? String(raw.powerTier ?? '') : '';
+  const encounter = ['s1', 's2', 's3'].includes(String(raw.encounter ?? '')) ? String(raw.encounter) : '';
+  const aliases = noTemplateMacro(oneLine(raw.aliases ?? raw.别称 ?? '', 120), '别称');
+
+  let avatar = '';
+  const rawAv = String(raw.avatar ?? raw.图 ?? '').trim();
+  if (HASH64.test(rawAv.toLowerCase())) avatar = rawAv.toLowerCase();
+  else if (/^preset:[a-z0-9_-]{1,64}$/i.test(rawAv)) avatar = rawAv;
+
+  return {
+    name,
+    ...fields,
+    powerTier,
+    encounter,
+    aliases,
+    avatar,
+  };
+}
+
+// --- 2. 开局存档（save） ---
+export function sanitizeDraftForPublish(rawDraft) {
+  if (!isObj(rawDraft)) throw new PartError('存档草稿格式不对');
+  const d = JSON.parse(JSON.stringify(rawDraft));
+  delete d._savedAt;
+  d.schemaVersion = 8;
+  // 非原作角色且未填专属角色设定名时，归一为 {{user}} 防泄露私人酒馆昵称
+  if (d.playerKind === 'existing' && !['shido-self', 'shiori-self'].includes(d.identity)) {
+    if (!d.nameOverride || d.nameOverride === '{{user}}') {
+      d.nameOverride = '';
+      d.name = '{{user}}';
+    }
+  }
+  // 清理仅属于本机 IndexedDB 的私有临时头像引用（保留 preset:* 与随包分发的工坊头像）
+  if (typeof d.playerAvatar === 'string' && /^avatar:r-/.test(d.playerAvatar)) d.playerAvatar = '';
+  if (Array.isArray(d.customSpirits)) {
+    if (d.customSpirits.length > 3) throw new PartError('单份开局存档最多包含 3 位本局原创精灵');
+    d.customSpirits = d.customSpirits.map((sp, i) => {
+      const norm = normalizeSpirit(sp);
+      const id = typeof sp?.id === 'string' && /^oc-[1-9]\d{0,8}$/.test(sp.id) ? sp.id : `oc-${i + 1}`;
+      return {
+        id,
+        ...norm,
+        avatar: norm.avatar ? (HASH64.test(norm.avatar) ? `avatar:${norm.avatar}` : norm.avatar) : '',
+      };
+    });
+  } else {
+    d.customSpirits = [];
+  }
+  return d;
+}
+
+export function normalizeSave(raw) {
+  if (!isObj(raw)) throw new PartError('开局存档格式不对');
+  const name = oneLine(raw.name ?? raw.名, 48) || '未命名开局存档';
+  const draft = sanitizeDraftForPublish(raw.draft ?? raw.草稿);
+  if (!['男', '女'].includes(draft.gender) && draft.playerKind !== 'canon') {
+    throw new PartError(`存档「${name}」缺少有效的性别选择`);
+  }
+  if (!['shido-in', 'shiori-in', 'none'].includes(draft.world)) {
+    throw new PartError(`存档「${name}」缺少有效的世界原主角设置`);
+  }
+  return { name, draft };
+}
+
+// --- 3. 角色头像（avatar） ---
+export function normalizeAvatar(raw) {
+  if (!isObj(raw)) throw new PartError('头像格式不对');
+  const roleName = oneLine(raw.roleName ?? raw.全名, 48);
+  if (!roleName) throw new PartError('头像必须填写角色姓名');
+  const variant = oneLine(raw.variant ?? raw.变体 ?? '', 24);
+  const image = String(raw.image ?? raw.图 ?? '').trim().toLowerCase();
+  if (!HASH64.test(image)) throw new PartError(`角色「${roleName}」的头像文件尚未上传成功`);
+  return { roleName, variant, image };
+}
+
+// --- 4. 插画与小手机相册（cg） ---
+function slugifyRoleKey(roleName, rawKey) {
+  const clean = String(rawKey ?? '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+  if (clean) return clean.slice(0, 24);
+  // 匹配内置精灵色表或生成稳定简码
+  const hitIdx = BUILTIN_SPIRITS.findIndex(s => s.name === roleName);
+  if (hitIdx >= 0) return `sp_${hitIdx}`;
+  let h = 2166136261;
+  for (let i = 0; i < roleName.length; i++) h = Math.imul(h ^ roleName.charCodeAt(i), 16777619);
+  return `oc_${(h >>> 0).toString(16)}`;
+}
+
+export function normalizeCg(raw, idx = 0) {
+  if (!isObj(raw)) throw new PartError('插画/相册格式不对');
+  const roleName = oneLine(raw.roleName ?? raw.角色 ?? raw.全名, 48);
+  if (!roleName) throw new PartError(`第 ${idx + 1} 张插画缺少角色姓名`);
+  const title = oneLine(raw.title ?? raw.标题, 40);
+  if (!title) throw new PartError(`角色「${roleName}」的插画缺少标题`);
+  const kind = raw.kind === 'sp' ? 'sp' : 'cg';
+  const stageMin = ROMANCE_STAGES.includes(raw.stageMin) ? raw.stageMin : '相识';
+  const rating = CG_RATINGS.includes(raw.rating) ? raw.rating : 'safe';
+  const publicSocial = kind === 'sp' && rating === 'safe' ? raw.publicSocial !== false : false;
+  const cue = noTemplateMacro(oneLine(raw.cue ?? raw.画面描述 ?? title, 200), '画面描述');
+  const image = String(raw.image ?? raw.图 ?? '').trim().toLowerCase();
+  if (!HASH64.test(image)) throw new PartError(`插画「${title}」的图片文件尚未上传成功`);
+
+  const roleKey = slugifyRoleKey(roleName, raw.roleKey);
+  const rawScene = String(raw.sceneId ?? '').trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
+  const sceneId = rawScene || `${kind.toUpperCase()}-${image.slice(0, 8)}`;
+  const id = typeof raw.id === 'string' && /^[a-z0-9_]+\.[A-Za-z0-9_-]+$/.test(raw.id)
+    ? raw.id
+    : `${roleKey}.${sceneId}`;
+  const width = int(raw.width, 64, 4096, kind === 'sp' ? 768 : 1280);
+  const height = int(raw.height, 64, 4096, kind === 'sp' ? 1024 : 720);
+
+  return {
+    id,
+    roleKey,
+    roleName,
+    sceneId,
+    kind,
+    title,
+    stageMin,
+    rating,
+    publicSocial,
+    cue,
+    image,
+    width,
+    height,
+  };
+}
+
+// --- 5. 世界书条目（entry） ---
+const LOGIC = ['and_any', 'not_all', 'not_any', 'and_all'];
+const POSITION = [
+  'before_character_definition',
+  'after_character_definition',
+  'before_author_note',
+  'after_author_note',
+  'at_depth',
+  'before_example_messages',
+  'after_example_messages',
+  'outlet',
+];
+const ROLE = ['system', 'user', 'assistant'];
+
+export const ENTRY_EXTRA_DEFAULTS = {
+  addMemo: true,
+  matchPersonaDescription: false,
+  matchCharacterDescription: false,
+  matchCharacterPersonality: false,
+  matchCharacterDepthPrompt: false,
+  matchScenario: false,
+  matchCreatorNotes: false,
+  group: '',
+  groupOverride: false,
+  groupWeight: 100,
+  caseSensitive: null,
+  matchWholeWords: null,
+  useGroupScoring: null,
+  automationId: '',
+  ignoreBudget: false,
+  outletName: '',
+  triggers: [],
+  characterFilter: { isExclude: false, names: [], tags: [] },
+};
+
+const strList = (v, max) => (Array.isArray(v) ? v : []).map(x => String(x ?? '')).filter(Boolean).slice(0, max);
+
+function normalizeExtras(e) {
+  const out = {};
+  for (const [k, d] of Object.entries(ENTRY_EXTRA_DEFAULTS)) {
+    const v = e[k];
+    if (k === 'characterFilter') {
+      const cf = isObj(v) ? v : {};
+      out[k] = { isExclude: !!cf.isExclude, names: strList(cf.names, 200), tags: strList(cf.tags, 200) };
+    } else if (k === 'triggers') {
+      out[k] = strList(v, 20);
+    } else if (k === 'groupWeight') {
+      out[k] = int(v, 0, 1_000_000, d);
+    } else if (typeof d === 'string') {
+      out[k] = v == null ? d : String(v).slice(0, 1000);
+    } else if (d === null) {
+      out[k] = v === true ? true : v === false ? false : null;
+    } else {
+      out[k] = v == null ? d : !!v;
+    }
+  }
+  return out;
+}
+
+const keyList = v =>
+  (Array.isArray(v) ? v : [])
+    .map(k => (k instanceof RegExp ? String(k) : String(k ?? '')))
+    .filter(k => k.trim())
+    .slice(0, LIMITS.keys);
+
+export function normalizeEntry(e) {
+  if (!isObj(e)) throw new PartError('世界书条目格式不对');
+  const s = isObj(e.strategy) ? e.strategy : {};
+  const second = isObj(s.keys_secondary) ? s.keys_secondary : {};
+  const p = isObj(e.position) ? e.position : {};
+  const r = isObj(e.recursion) ? e.recursion : {};
+  const f = isObj(e.effect) ? e.effect : {};
+  const content = text(e.content, LIMITS.entryContent, '条目正文');
+  const name = oneLine(e.name ?? e.comment, LIMITS.name) || oneLine(content, 24) || '未命名条目';
+  return {
+    ...normalizeExtras(e),
+    name,
+    enabled: e.enabled !== false,
+    strategy: {
+      type: ['constant', 'selective', 'vectorized'].includes(s.type) ? s.type : 'selective',
+      keys: keyList(s.keys ?? e.key ?? e.keys),
+      keys_secondary: { logic: LOGIC.includes(second.logic) ? second.logic : 'and_any', keys: keyList(second.keys ?? e.keysecondary) },
+      scan_depth: s.scan_depth == null || s.scan_depth === 'same_as_global' ? 'same_as_global' : int(s.scan_depth, 0, 1000, 'same_as_global'),
+    },
+    position: {
+      type: POSITION.includes(p.type) ? p.type : 'before_character_definition',
+      role: ROLE.includes(p.role) ? p.role : 'system',
+      depth: int(p.depth, 0, 10_000, 4),
+      order: int(p.order ?? e.insertion_order, -1_000_000, 1_000_000, 100),
+    },
+    content,
+    probability: int(e.probability, 0, 100, 100),
+    recursion: {
+      prevent_incoming: !!r.prevent_incoming,
+      prevent_outgoing: !!r.prevent_outgoing,
+      delay_until: r.delay_until == null || r.delay_until === false ? null : int(r.delay_until, 1, 100, 1),
+    },
+    effect: { sticky: positiveOrNull(f.sticky), cooldown: positiveOrNull(f.cooldown), delay: positiveOrNull(f.delay) },
+  };
+}
+
+// --- 6. 局部正则（regex） ---
+export function normalizeRegex(r) {
+  if (!isObj(r)) throw new PartError('正则格式不对');
+  const src = isObj(r.source) ? r.source : { ai_output: true };
+  const dst = isObj(r.destination) ? r.destination : { display: false, prompt: false };
+  const depth = v => (v == null || v === '' ? null : int(v, -1, 1_000_000, null));
+  return {
+    id: typeof r.id === 'string' && r.id.trim() ? oneLine(r.id, 100) : null,
+    script_name: oneLine(r.script_name ?? r.scriptName, LIMITS.name) || '未命名正则',
+    enabled: r.enabled !== false && r.disabled !== true,
+    find_regex: text(r.find_regex ?? r.findRegex, LIMITS.regexFind, '查找正则'),
+    replace_string: text(r.replace_string ?? r.replaceString, LIMITS.regexReplace, '替换内容'),
+    trim_strings: (Array.isArray(r.trim_strings ?? r.trimStrings) ? (r.trim_strings ?? r.trimStrings) : []).map(String).filter(Boolean).slice(0, 100),
+    source: {
+      user_input: !!src.user_input,
+      ai_output: !!src.ai_output,
+      slash_command: !!src.slash_command,
+      world_info: !!src.world_info,
+      reasoning: !!src.reasoning,
+    },
+    destination: { display: !!dst.display, prompt: !!dst.prompt },
+    run_on_edit: !!(r.run_on_edit ?? r.runOnEdit),
+    min_depth: depth(r.min_depth ?? r.minDepth),
+    max_depth: depth(r.max_depth ?? r.maxDepth),
+  };
+}
+
+// --- 7. 酒馆助手脚本（script） ---
+export function normalizeScript(s) {
+  if (!isObj(s)) throw new PartError('脚本格式不对');
+  const button = isObj(s.button) ? s.button : {};
+  const data = isObj(s.data) ? s.data : {};
+  if (JSON.stringify(data).length > LIMITS.scriptData) throw new PartError('脚本携带的 data 数据超过上限');
+  return {
+    type: 'script',
+    enabled: s.enabled !== false,
+    name: oneLine(s.name, LIMITS.name) || '未命名脚本',
+    id: typeof s.id === 'string' && s.id.trim() ? oneLine(s.id, 100) : null,
+    content: text(s.content, LIMITS.scriptContent, '脚本内容'),
+    info: text(s.info, 50_000, '脚本说明'),
+    button: {
+      enabled: button.enabled !== false,
+      buttons: (Array.isArray(button.buttons) ? button.buttons : [])
+        .filter(isObj)
+        .map(b => ({ name: oneLine(b.name, 100), visible: b.visible !== false }))
+        .filter(b => b.name)
+        .slice(0, 50),
+    },
+    data,
+    export_with: { data: s.export_with?.data !== false, button: s.export_with?.button !== false },
+  };
+}
+
+export function normalizePart(kind, data, idx = 0) {
+  switch (kind) {
+    case 'spirit':
+      return normalizeSpirit(data);
+    case 'save':
+      return normalizeSave(data);
+    case 'avatar':
+      return normalizeAvatar(data);
+    case 'cg':
+      return normalizeCg(data, idx);
+    case 'entry':
+      return normalizeEntry(data);
+    case 'regex':
+      return normalizeRegex(data);
+    case 'script':
+      return normalizeScript(data);
+    default:
+      throw new PartError(`未知的部件种类：${kind}`);
+  }
+}
+
+export function partName(kind, data) {
+  if (kind === 'spirit') return data.codename ? `${data.name} · 〈${data.codename.replace(/^[〈<]|[〉>]$/g, '')}〉` : data.name;
+  if (kind === 'save') return data.name;
+  if (kind === 'avatar') return data.variant ? `${data.roleName}·${data.variant}` : data.roleName;
+  if (kind === 'cg') return `${data.roleName} · ${data.title}`;
+  if (kind === 'entry') return data.name;
+  if (kind === 'regex') return data.script_name;
+  if (kind === 'script') return data.name;
+  return '未命名部件';
+}
+
+export function partBrief(kind, data) {
+  if (kind === 'spirit') {
+    return {
+      codename: data.codename,
+      angel: data.angel,
+      dress: data.dress,
+      powerTier: data.powerTier,
+      personality: data.personality.slice(0, 120),
+      ability: data.ability.slice(0, 140),
+      avatar: data.avatar,
+    };
+  }
+  if (kind === 'save') {
+    const d = data.draft || {};
+    return {
+      gender: d.gender || '',
+      world: d.world || '',
+      playerKind: d.playerKind || 'existing',
+      openingSpirit: d.openingSpirit || '',
+      mode: d.anchor === false ? 'free' : 'route',
+      customCount: Array.isArray(d.customSpirits) ? d.customSpirits.length : 0,
+    };
+  }
+  if (kind === 'avatar') return { roleName: data.roleName, variant: data.variant, image: data.image };
+  if (kind === 'cg') {
+    return {
+      roleName: data.roleName,
+      kind: data.kind,
+      stageMin: data.stageMin,
+      rating: data.rating,
+      image: data.image,
+      cue: data.cue.slice(0, 80),
+    };
+  }
+  if (kind === 'entry') {
+    return {
+      category: categorizeEntry(data.name),
+      strategy: data.strategy?.type,
+      keys: (data.strategy?.keys ?? []).slice(0, 6),
+      excerpt: data.content.slice(0, 140),
+    };
+  }
+  return null;
+}
+
+export function contentOf(kind, data) {
+  if (kind === 'entry') {
+    const { enabled, addMemo, ...rest } = data;
+    return rest;
+  }
+  if (kind === 'regex') {
+    const { id, enabled, ...rest } = data;
+    return rest;
+  }
+  if (kind === 'script') {
+    const { id, enabled, data: _data, export_with, info, ...rest } = data;
+    return rest;
+  }
+  return data;
+}
+
+export function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const keys = Object.keys(value).filter(k => value[k] !== undefined).sort();
+  return `{${keys.map(k => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(',')}}`;
+}
+
+export function hashInput(kind, data) {
+  return `${kind}:${stableStringify(contentOf(kind, data))}`;
+}
+
+/** 根据作品内含部件推算所属分区（主分区 + 全部命中分区） */
+export function resolveWorkSections(parts) {
+  const seen = new Set();
+  for (const p of parts) {
+    const sec = KIND_SECTION[p.kind];
+    if (sec) seen.add(sec);
+  }
+  const ordered = SECTION_ORDER.filter(s => seen.has(s));
+  return {
+    section: ordered[0] || 'worldbook',
+    sections: ordered.length ? ordered : ['worldbook'],
+  };
+}
+
+/** 智能配图：未传自定义封面时，优先取作品自带图片，其次匹配内置精灵高清立绘，最后取天宫市背景 */
+export function resolveAutoCover(parts = [], title = '') {
+  for (const p of parts) {
+    const d = p.data || p.brief || {};
+    if (p.kind === 'cg' && HASH64.test(String(d.image || ''))) return `/api/images/${d.image}.webp`;
+    if (p.kind === 'spirit' && HASH64.test(String(d.avatar || ''))) return `/api/images/${d.avatar}.webp`;
+    if (p.kind === 'avatar' && HASH64.test(String(d.image || ''))) return `/api/images/${d.image}.webp`;
+  }
+  const blob = `${title} ${parts.map(p => `${p.name || ''} ${p.target_name || ''}`).join(' ')}`;
+  for (const sp of BUILTIN_SPIRITS) {
+    const shortName = sp.name.length >= 3 ? sp.name.slice(-2) : sp.name;
+    if ((blob.includes(sp.name) || (shortName.length >= 2 && blob.includes(shortName))) && sp.previewArt) {
+      return sp.previewArt;
+    }
+  }
+  for (const av of BUILTIN_AVATARS) {
+    if (blob.includes(av.roleName) && av.artPath) return av.artPath;
+  }
+  let h = 0;
+  for (let i = 0; i < title.length; i++) h = (h * 31 + title.charCodeAt(i)) >>> 0;
+  return BUILTIN_MAP_COVERS[h % BUILTIN_MAP_COVERS.length];
+}

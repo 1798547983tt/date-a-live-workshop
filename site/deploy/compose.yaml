@@ -1,0 +1,25 @@
+# 部署编排模板（零硬编码密钥、域名或服务器地址；上线时由宿主机同目录 .env 注入）
+services:
+  dal-workshop:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: dal-workshop
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8790}:8790"
+    environment:
+      PORT: "8790"
+      DATA_DIR: "/data"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:?请在服务器 .env 中设置 PUBLIC_ORIGIN}"
+      TRUST_PROXY: "1"
+      DISCORD_CLIENT_ID: "${DISCORD_CLIENT_ID:-}"
+      DISCORD_CLIENT_SECRET: "${DISCORD_CLIENT_SECRET:-}"
+      ADMIN_DISCORD_IDS: "${ADMIN_DISCORD_IDS:-}"
+      DEFAULT_MAX_UPLOAD_MB: "${DEFAULT_MAX_UPLOAD_MB:-20}"
+      MAX_UPLOAD_CEILING_MB: "${MAX_UPLOAD_CEILING_MB:-200}"
+    volumes:
+      - dal_workshop_data:/data
+
+volumes:
+  dal_workshop_data:
