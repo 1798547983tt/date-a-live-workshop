@@ -6,6 +6,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUILTIN_AVATARS } from '../site/shared/card-catalog.js';
 import { bundleEntryCode } from '../site/entry/build.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -80,8 +81,8 @@ export function buildOpeningArtifacts(siteOrigin = process.env.PUBLIC_ORIGIN || 
               dress: '神威灵装·十一番',
               powerTier: 'AA-AAA',
               encounter: 's1',
-              avatar: 'preset:kurumi_casual',
-              diskAvatar: apiOrigin + '/art/chat-avatars/compact/kurumi_casual-5016fb0737.webp',
+              avatar: ${JSON.stringify(`preset:${BUILTIN_AVATARS[18]?.key || BUILTIN_AVATARS[0].key}`)},
+              diskAvatar: apiOrigin + ${JSON.stringify(BUILTIN_AVATARS[18]?.artPath || BUILTIN_AVATARS[0].artPath)},
               appearance: '银蓝色及腰长发，瞳色如黎明前的深海，常服为宽松针织开衫配百褶裙。',
               personality: '安静慢热，习惯在随身携带的星历手账里记录星轨与心事。',
               background: '常在夜晚的天宫塔顶独自观测空间震余波的夜行精灵。',
@@ -101,8 +102,8 @@ export function buildOpeningArtifacts(siteOrigin = process.env.PUBLIC_ORIGIN || 
               dress: '纯白斗篷与银铃束腰礼装',
               powerTier: 'B-A',
               encounter: 's1',
-              avatar: 'preset:yoshino_dress',
-              diskAvatar: apiOrigin + '/art/chat-avatars/compact/yoshino_astral-8261be62a4.webp',
+              avatar: ${JSON.stringify(`preset:${BUILTIN_AVATARS[28]?.key || BUILTIN_AVATARS[1].key}`)},
+              diskAvatar: apiOrigin + ${JSON.stringify(BUILTIN_AVATARS[28]?.artPath || BUILTIN_AVATARS[1].artPath)},
               appearance: '浅雪色短发配淡青发带，怀中总抱着一只修剪整齐的铃兰花篮。',
               personality: '礼貌温柔但对机械噪音高度敏感，受惊时身周飘落不融细雪。',
               background: '隐居在天宫市商店街尽头温室花房打工的温和精灵。',
