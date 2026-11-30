@@ -661,7 +661,7 @@
         wsGroup.innerHTML =
           '<div class="dal-ws-submenu-head">' +
           '<span>角色库 (' + merged.length + ')</span>' +
-          '<button type="button" class="dal-ws-submenu-open" id="btnP2QuickWs">+ 创意工坊</button>' +
+          '<button type="button" class="dal-ws-submenu-open" id="btnP2QuickWs">+ 工坊</button>' +
           '</div>' +
           (merged.length
             ? merged
