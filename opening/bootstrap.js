@@ -2,6 +2,7 @@
 !(function () {
   'use strict';
 
+  var cachedDalArt = undefined;
   window.__DAL_ART_URL__ = function (url) {
     var prefix = 'https://birdimage.kdns.fr/PicGo/DateaLive/panel/';
     if (typeof url !== 'string' || !url.startsWith(prefix)) return url;
@@ -16,11 +17,15 @@
           }
         } catch (err) {}
       }
-      var stCtx = (parentWin || window).SillyTavern?.getContext?.();
-      var scripts = stCtx?.characters?.[stCtx.characterId]?.data?.extensions?.tavern_helper?.scripts;
-      var b64 = scripts?.find(function (s) {
-        return s.id === 'dal-panel-terminal-v2';
-      })?.data?.dal_art?.[rel];
+      if (cachedDalArt === undefined) {
+        var stCtx = (parentWin || window).SillyTavern?.getContext?.();
+        var scripts = stCtx?.characters?.[stCtx.characterId]?.data?.extensions?.tavern_helper?.scripts;
+        cachedDalArt =
+          scripts?.find(function (s) {
+            return s.id === 'dal-panel-terminal-v2';
+          })?.data?.dal_art || null;
+      }
+      var b64 = cachedDalArt?.[rel];
       if (typeof b64 === 'string' && b64) {
         return b64.startsWith('data:') ? b64 : 'data:image/webp;base64,' + b64;
       }

@@ -1,19 +1,26 @@
-// 闭合 Shadow DOM 全屏浮层：
-// 1) 未打开时 display: none !important，杜绝透明遮罩吞点击
-// 2) 深浅色同步零白闪；支持移动端 TauriTavern 物理返回键链式接管
+// 闭合 Shadow DOM 全屏浮层（按需懒加载创建）：
+// 1) 未打开时在宿主元素行内强制写入 display: none !important + pointer-events: none，彻底杜绝外部主题或 [popover] 样式把隐藏浮层变成透明吞点击墙
+// 2) 深浅色暖宣纸底零白闪；支持移动端 TauriTavern 物理返回键链式接管
 // 3) 高风险写入（含可执行脚本 / 核心规则 / 卸载）弹出宿主原生 900ms 武装确认框，防网页伪造点击
-// 4) 工坊站点离线时自动展示本地应急卸载面板
+// 4) iframe 严格沙箱隔离（禁止 top-navigation），15 秒连不上自动切换本地应急卸载面板
+
+const WATCHDOG_MS = 15_000;
 
 export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) {
   const doc = host.win.document;
-  const old = doc.getElementById('dal-workshop-host');
-  if (old) old.remove();
+  doc.querySelectorAll('#dal-workshop-host, [data-dal-workshop]').forEach(el => el.remove());
 
   const hostEl = doc.createElement('div');
   hostEl.id = 'dal-workshop-host';
-  if ('popover' in HTMLElement.prototype) {
+  hostEl.setAttribute('data-dal-workshop', '');
+  const supportsPopover = typeof hostEl.showPopover === 'function';
+  hostEl.style.cssText =
+    'position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:transparent;overflow:hidden;z-index:2147483647';
+  if (supportsPopover) {
     hostEl.setAttribute('popover', 'manual');
   }
+  const setHostDisplay = val => hostEl.style.setProperty('display', val, 'important');
+  setHostDisplay('none');
   doc.body.appendChild(hostEl);
 
   const shadow = hostEl.attachShadow({ mode: 'closed' });
@@ -21,22 +28,16 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
   const style = doc.createElement('style');
   style.textContent = `
     :host {
-      position: fixed !important;
-      inset: 0 !important;
-      width: 100vw !important;
-      height: 100dvh !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      border: 0 !important;
-      z-index: 2147483000 !important;
-      background: rgba(248, 246, 240, 0.86) !important;
-      backdrop-filter: blur(10px) !important;
-      display: none !important;
+      all: initial;
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      z-index: 2147483647;
       font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-    }
-    :host(.is-open) {
-      display: flex !important;
-      flex-direction: column !important;
     }
     .shell {
       position: relative;
@@ -46,6 +47,10 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
       flex-direction: column;
       background: #f8f6f0;
       color: #19191b;
+      pointer-events: none;
+    }
+    .shell.is-open {
+      pointer-events: auto;
     }
     .bar {
       height: 40px;
@@ -134,7 +139,12 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
         <button type="button" class="bar-btn" data-close>关闭 (Esc)</button>
       </div>
     </div>
-    <iframe title="约会大作战创意工坊" allow="clipboard-write"></iframe>
+    <iframe
+      title="约会大作战创意工坊"
+      referrerpolicy="no-referrer"
+      allow="clipboard-write"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
+    ></iframe>
     <div class="offline"></div>
     <div class="modal-mask"><div class="modal"></div></div>
   `;
@@ -146,7 +156,9 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
   const modalCard = wrap.querySelector('.modal');
 
   let isOpen = false;
-  let prevBackHandler = null;
+  let isLive = false;
+  let watchdogTimer = null;
+  let pendingModalFinish = null;
 
   function buildEmbedUrl(subPath = '/') {
     const u = new URL(subPath, siteOrigin);
@@ -164,39 +176,45 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
     const url = buildEmbedUrl(targetPath);
     offlineBox.classList.remove('is-visible');
     iframe.style.display = 'block';
-    if (!iframe.src || opts.path || opts.reload) {
+    const needNavigate = !iframe.src || Boolean(opts.path) || Boolean(opts.reload) || !isLive;
+    if (needNavigate) {
+      isLive = false;
       iframe.src = url;
+      clearTimeout(watchdogTimer);
+      watchdogTimer = setTimeout(() => {
+        if (isOpen && !isLive) {
+          onOfflineUninstall?.('__OPEN_PANEL__');
+        }
+      }, WATCHDOG_MS);
     }
-    hostEl.classList.add('is-open');
+
+    setHostDisplay('flex');
+    wrap.classList.add('is-open');
     try {
-      hostEl.showPopover?.();
+      if (supportsPopover && !hostEl.matches(':popover-open')) {
+        hostEl.showPopover();
+      }
     } catch {}
     isOpen = true;
+  }
 
-    // TauriTavern 兼容点 4：链式接管移动端返回键
-    if (host.isTauri) {
-      prevBackHandler = host.win.__TAURITAVERN_HANDLE_BACK__;
-      host.win.__TAURITAVERN_HANDLE_BACK__ = () => {
-        if (isOpen) {
-          close();
-          return true;
-        }
-        return typeof prevBackHandler === 'function' ? prevBackHandler() : false;
-      };
-    }
+  function markConnected() {
+    isLive = true;
+    clearTimeout(watchdogTimer);
   }
 
   function close() {
+    if (pendingModalFinish) pendingModalFinish(false);
+    clearTimeout(watchdogTimer);
     isOpen = false;
     modalMask.classList.remove('is-open');
-    hostEl.classList.remove('is-open');
+    wrap.classList.remove('is-open');
     try {
-      hostEl.hidePopover?.();
+      if (supportsPopover && hostEl.matches(':popover-open')) {
+        hostEl.hidePopover();
+      }
     } catch {}
-    if (host.isTauri && prevBackHandler !== null) {
-      host.win.__TAURITAVERN_HANDLE_BACK__ = prevBackHandler;
-      prevBackHandler = null;
-    }
+    setHostDisplay('none');
   }
 
   function renderOfflineManager(ledger) {
@@ -205,28 +223,32 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
     const list = Object.values(ledger.installed || {});
     offlineBox.innerHTML = `
       <h3 style="margin:0 0 8px;font-size:17px">本地已安装作品应急管理</h3>
-      <p style="margin:0 0 16px;color:#9ca3af;font-size:13px">即使工坊网站维护或断网，你也可以在此随时卸载本地已安装的扩展并还原原卡。</p>
+      <p style="margin:0 0 16px;color:#6e685c;font-size:13px">即使工坊网站维护或断网，你也可以在此随时卸载本地已安装的扩展并还原原卡。</p>
       ${
         list.length
           ? list
               .map(
                 it => `
-            <div style="padding:12px;border:1px solid rgba(255,255,255,0.1);border-radius:8px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:12px">
+            <div style="padding:12px;border:1px solid rgba(157,128,65,0.28);background:#fffefb;border-radius:8px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:12px">
               <div>
                 <div style="font-weight:600">${escHtml(it.title || it.workId)}</div>
-                <div style="font-size:12px;color:#9ca3af">v${it.version || 1} · ${it.records?.length || 0} 个部件</div>
+                <div style="font-size:12px;color:#6e685c">v${it.version || 1} · ${it.records?.length || 0} 个部件</div>
               </div>
-              <button type="button" class="bar-btn" data-off-uninst="${escHtml(it.workId)}" style="color:#f87171">卸载并还原</button>
+              <button type="button" class="bar-btn" data-off-uninst="${escHtml(it.workId)}" style="color:#b42318">卸载并还原</button>
             </div>`,
               )
               .join('')
-          : `<div style="color:#9ca3af;font-size:13px">当前没有已安装的工坊扩展。</div>`
+          : `<div style="color:#6e685c;font-size:13px">当前没有已安装的工坊扩展。</div>`
       }
-      <div style="margin-top:16px">
-        <button type="button" class="bar-btn" data-back-iframe>返回在线工坊</button>
+      <div style="margin-top:16px;display:flex;gap:8px">
+        <button type="button" class="bar-btn" data-retry-iframe>重新连接在线工坊</button>
+        <button type="button" class="bar-btn" data-back-iframe>返回界面</button>
       </div>
     `;
 
+    offlineBox.querySelector('[data-retry-iframe]')?.addEventListener('click', () => {
+      open({ path: '/', reload: true });
+    });
     offlineBox.querySelector('[data-back-iframe]')?.addEventListener('click', () => {
       offlineBox.classList.remove('is-visible');
       iframe.style.display = 'block';
@@ -240,6 +262,7 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
 
   /** 900ms 防误触武装确认框（用于含脚本/外链/改核心规则/冲突/卸载） */
   function confirmArmed({ title, summaryLines = [], actionLabel = '确认执行' }) {
+    if (pendingModalFinish) pendingModalFinish(false);
     return new Promise(resolve => {
       modalCard.innerHTML = `
         <h3>${escHtml(title)}</h3>
@@ -260,9 +283,11 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
 
       const finish = val => {
         clearTimeout(armTimer);
+        pendingModalFinish = null;
         modalMask.classList.remove('is-open');
         resolve(val);
       };
+      pendingModalFinish = finish;
       cancelBtn.onclick = () => finish(false);
       okBtn.onclick = () => {
         if (!okBtn.disabled) finish(true);
@@ -275,15 +300,50 @@ export function createWorkshopOverlay(host, { siteOrigin, onOfflineUninstall }) 
     onOfflineUninstall?.('__OPEN_PANEL__');
   });
 
-  host.win.addEventListener('keydown', e => {
-    if (isOpen && e.key === 'Escape' && !modalMask.classList.contains('is-open')) {
-      close();
+  const onKeydown = e => {
+    if (!isOpen || e.key !== 'Escape') return;
+    e.stopPropagation();
+    if (pendingModalFinish) pendingModalFinish(false);
+    else close();
+  };
+  doc.addEventListener('keydown', onKeydown, true);
+
+  // TauriTavern 兼容点 4：链式接管移动端物理返回键
+  const prevBack = typeof host.win.__TAURITAVERN_HANDLE_BACK__ === 'function' ? host.win.__TAURITAVERN_HANDLE_BACK__ : null;
+  const handleBack = (...args) => {
+    if (isOpen) {
+      if (pendingModalFinish) pendingModalFinish(false);
+      else close();
+      return true;
     }
-  });
+    return prevBack ? prevBack.apply(host.win, args) : false;
+  };
+  if (host.isTauri) {
+    try {
+      host.win.__TAURITAVERN_HANDLE_BACK__ = handleBack;
+    } catch {}
+  }
+
+  function destroy() {
+    if (pendingModalFinish) pendingModalFinish(false);
+    clearTimeout(watchdogTimer);
+    doc.removeEventListener('keydown', onKeydown, true);
+    if (host.isTauri) {
+      try {
+        if (host.win.__TAURITAVERN_HANDLE_BACK__ === handleBack) {
+          if (prevBack) host.win.__TAURITAVERN_HANDLE_BACK__ = prevBack;
+          else delete host.win.__TAURITAVERN_HANDLE_BACK__;
+        }
+      } catch {}
+    }
+    hostEl.remove();
+  }
 
   return {
     open,
     close,
+    destroy,
+    markConnected,
     get contentWindow() {
       return iframe.contentWindow;
     },

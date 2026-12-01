@@ -198,7 +198,11 @@
           hb.open(opts || {});
           return;
         }
-        var fallbackUrl = win.__DAL_PREVIEW_API_ORIGIN__ || 'http://localhost:8790';
+        var fallbackUrl =
+          win.__DAL_PREVIEW_API_ORIGIN__ ||
+          (typeof __DAL_WORKSHOP_FALLBACK_ORIGIN__ === 'string' && __DAL_WORKSHOP_FALLBACK_ORIGIN__
+            ? __DAL_WORKSHOP_FALLBACK_ORIGIN__
+            : 'https://datealive.kdns.fr');
         var path = (opts && opts.path) || '/';
         if (opts && opts.draftPayload) {
           try {
@@ -701,16 +705,21 @@
         var treeWrap = doc.querySelector('#dalTree .dal-tree-wrap');
         var svgLines = doc.querySelector('#dalTree .dal-tree-lines');
         if (treeWrap) {
-          Array.prototype.forEach.call(treeWrap.querySelectorAll('.dal-ws-wing-node'), function (el) {
-            el.remove();
-          });
-          if (svgLines) {
-            Array.prototype.forEach.call(svgLines.querySelectorAll('.dal-ws-wing-link'), function (el) {
+          var prevNodes = treeWrap.querySelectorAll('.dal-ws-wing-node');
+          var hadPrevNodes = prevNodes.length > 0;
+          if (hadPrevNodes) {
+            Array.prototype.forEach.call(prevNodes, function (el) {
               el.remove();
             });
+            if (svgLines) {
+              Array.prototype.forEach.call(svgLines.querySelectorAll('.dal-ws-wing-link'), function (el) {
+                el.remove();
+              });
+            }
           }
 
-          activeCustoms.slice(0, 3).forEach(function (ac, idx) {
+          var wingItems = activeCustoms.slice(0, 3);
+          wingItems.forEach(function (ac, idx) {
             var coords = RIGHT_WING_SLOTS[idx];
             var libHit = merged.find(function (m) {
               return m.spirit && m.spirit.name === ac.name;
@@ -756,24 +765,38 @@
             treeWrap.appendChild(node);
           });
 
-          if (tree && typeof tree.refreshGeometry === 'function') {
+          if ((hadPrevNodes || wingItems.length > 0) && tree && typeof tree.refreshGeometry === 'function') {
             tree.refreshGeometry();
           }
         }
       }
 
-      // 监听宿主导入/卸载事件，无需刷新 0 楼即可实时热更新角色库与存档列表
-      win.addEventListener('dal-workshop-changed', syncP2WorkshopUI);
-      try {
-        if (win.parent && win.parent !== win) {
-          win.parent.addEventListener('dal-workshop-changed', syncP2WorkshopUI);
-        }
-      } catch (e) {}
-      win.addEventListener('message', function (ev) {
-        if (ev.data && ev.data.ns === 'dal-workshop-sync') {
+      var syncTimer = 0;
+      function scheduleSyncP2() {
+        if (syncTimer) return;
+        syncTimer = win.setTimeout(function () {
+          syncTimer = 0;
           syncP2WorkshopUI();
+        }, 16);
+      }
+
+      // 仅在自身 iframe 窗口上监听宿主 postMessage 广播与本地事件，绝不向 parent 窗口挂跨帧监听器以防切聊天时泄漏
+      win.addEventListener('dal-workshop-changed', scheduleSyncP2);
+      function onSyncMessage(ev) {
+        if (ev.data && ev.data.ns === 'dal-workshop-sync') {
+          scheduleSyncP2();
         }
-      });
+      }
+      win.addEventListener('message', onSyncMessage);
+      win.addEventListener(
+        'pagehide',
+        function () {
+          if (syncTimer) win.clearTimeout(syncTimer);
+          win.removeEventListener('dal-workshop-changed', scheduleSyncP2);
+          win.removeEventListener('message', onSyncMessage);
+        },
+        { once: true },
+      );
 
       // 当切换到 P2 时确保生命树已构建完毕并挂载右下翼节点
       var p2MenuBtn = doc.querySelector('[data-p2-menu="characters"]');

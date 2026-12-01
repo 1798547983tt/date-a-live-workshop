@@ -1,50 +1,84 @@
-// 零依赖确定性打包器：按拓扑顺序将 shared/* 与 entry/src/* 合并为单文件 IIFE，输出酒馆助手脚本 JSON。
+// 零依赖确定性打包器：将每个模块封装为独立作用域函数（杜绝跨文件局部变量重名污染），输出酒馆助手 4.11+ 标准脚本 JSON。
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENTRY_SCRIPT_ID, ENTRY_SCRIPT_NAME } from '../shared/card-catalog.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const siteRoot = resolve(__dirname, '..');
 
+function moduleVarName(relPath) {
+  return `m_${relPath.replace(/\.m?js$/, '').replace(/[^A-Za-z0-9]+/g, '_')}`;
+}
+
 export function bundleEntryCode(siteOrigin = process.env.PUBLIC_ORIGIN || 'http://localhost:8790') {
   const visited = new Set();
-  const chunks = [];
+  const ordered = [];
 
-  function visit(absPath) {
+  function collect(absPath) {
     const norm = resolve(absPath);
     if (visited.has(norm)) return;
     visited.add(norm);
-
-    let src = readFileSync(norm, 'utf8');
-
-    // 解析静态相对 import 并先递归打包依赖模块
-    const importRe = /^\s*import\s+[\s\S]*?\s+from\s+['"](\.[^'"]+)['"];?\s*$/gm;
+    const src = readFileSync(norm, 'utf8');
+    const importRe = /^\s*import\s+\{([^}]*)\}\s+from\s+['"](\.[^'"]+)['"];?\s*$/gm;
     let m;
     while ((m = importRe.exec(src)) !== null) {
-      const depPath = resolve(dirname(norm), m[1]);
-      visit(depPath);
+      collect(resolve(dirname(norm), m[2]));
     }
-
-    // 剥离 import 语句与 export 修饰符，合入同一闭包作用域
-    src = src
-      .replace(/^\s*import\s+[\s\S]*?\s+from\s+['"]\.[^'"]+['"];?\s*$/gm, '')
-      .replace(/^\s*export\s+(async\s+function|function|class|const|let)\s+/gm, '$1 ')
-      .replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, '');
-
-    chunks.push(`// --- ${norm.slice(siteRoot.length + 1).replace(/\\/g, '/')} ---\n${src.trim()}`);
+    ordered.push(norm);
   }
 
-  visit(join(__dirname, 'src', 'main.js'));
+  const mainAbs = join(__dirname, 'src', 'main.js');
+  collect(mainAbs);
+
+  const chunks = ordered.map(absPath => {
+    const rel = relative(siteRoot, absPath).replace(/\\/g, '/');
+    const src = readFileSync(absPath, 'utf8');
+    const exportedNames = [];
+
+    const body = src
+      .replace(/^\s*import\s+\{([^}]*)\}\s+from\s+['"](\.[^'"]+)['"];?\s*$/gm, (_full, specifiers, depRel) => {
+        const depAbs = resolve(dirname(absPath), depRel);
+        const depNormRel = relative(siteRoot, depAbs).replace(/\\/g, '/');
+        const mappedSpecs = specifiers.replace(/\s+as\s+/g, ': ');
+        return `const { ${mappedSpecs} } = ${moduleVarName(depNormRel)};`;
+      })
+      .replace(/^\s*export\s+(async\s+function|function|class|const|let)\s+([A-Za-z_$][\w$]*)/gm, (_full, decl, name) => {
+        exportedNames.push(name);
+        return `${decl} ${name}`;
+      });
+
+    if (/^\s*(?:import\s|export\s)/m.test(body)) {
+      throw new Error(`打包失败：${rel} 含有未转换的 import / export 语句`);
+    }
+
+    return [
+      `  // --- ${rel} ---`,
+      `  const ${moduleVarName(rel)} = (() => {`,
+      body.trim(),
+      `    return { ${exportedNames.join(', ')} };`,
+      '  })();',
+    ].join('\n');
+  });
 
   const cleanOrigin = String(siteOrigin).replace(/\/+$/, '');
-  return [
+  const mainVar = moduleVarName(relative(siteRoot, mainAbs).replace(/\\/g, '/'));
+  const content = [
     '(function () {',
     '  "use strict";',
     `  const __DAL_WORKSHOP_SITE_ORIGIN__ = ${JSON.stringify(cleanOrigin)};`,
     ...chunks,
+    '  try {',
+    `    ${mainVar}.startWorkshopEntry(typeof window !== "undefined" ? window : globalThis);`,
+    '  } catch (err) {',
+    '    console.error("[约战创意工坊] 启动异常", err);',
+    '  }',
     '})();',
   ].join('\n\n');
+
+  // 构建期语法自检
+  new Function(content);
+  return content;
 }
 
 export function buildEntryScriptObject(siteOrigin = process.env.PUBLIC_ORIGIN || 'http://localhost:8790') {
@@ -55,12 +89,16 @@ export function buildEntryScriptObject(siteOrigin = process.env.PUBLIC_ORIGIN ||
     name: ENTRY_SCRIPT_NAME,
     id: ENTRY_SCRIPT_ID,
     content,
-    info: '《约会大作战》创意工坊入口与图片/角色库/跨局存档桥接层（免登录浏览导入）。',
+    info: '《约会大作战》创意工坊入口与图片/角色库/跨局存档桥接层（免登录浏览导入，随时一键卸载还原）。',
     button: {
       enabled: true,
       buttons: [{ name: '创意工坊', visible: true }],
     },
     data: {},
+    export_with: {
+      data: true,
+      button: true,
+    },
   };
 }
 
@@ -70,6 +108,6 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
   const outDir = join(siteRoot, 'dist');
   mkdirSync(outDir, { recursive: true });
   const outPath = join(outDir, '酒馆助手脚本-约战创意工坊.json');
-  writeFileSync(outPath, JSON.stringify(scriptObj, null, 2), 'utf8');
+  writeFileSync(outPath, `${JSON.stringify(scriptObj, null, 2)}\n`, 'utf8');
   console.log(`[build:entry] 已生成 ${outPath} (${(scriptObj.content.length / 1024).toFixed(1)} KB, SITE_ORIGIN=${origin})`);
 }

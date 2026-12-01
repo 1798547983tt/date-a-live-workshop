@@ -6,6 +6,7 @@ export function attachHostBridge(host, overlay, { siteOrigin, getPendingPublishD
   const normalizedSiteOrigin = new URL(siteOrigin).origin;
 
   async function handleAction(action, payload = {}) {
+    overlay.markConnected?.();
     if (action === 'status') {
       const ledger = loadLedger(host);
       const cardMismatch = await inspectCardMismatch(host, ledger);

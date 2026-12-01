@@ -5,8 +5,10 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { buildEntryScriptObject } from '../entry/build.mjs';
 import { buildImportPlan, executeImportPlan, executeUninstallWork } from '../entry/src/core.js';
 import { createStHost } from '../entry/src/host.js';
+import { startWorkshopEntry } from '../entry/src/main.js';
 import { applyRuntimeMediaHooks } from '../entry/src/media.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -183,7 +185,142 @@ test('入口原子导入与卸载：保留玩家条目开关、原样还原备�
   const archived = books['约会大作战·主书'].find(e => e.name === '【卸载留档】[地点] 复古钟表店');
   assert.ok(archived, '手工修改过的条目应转为【卸载留档】');
   assert.equal(archived.enabled, false);
-  assert.equal(mockWin.__DAL_CG_CATALOG_OVERRIDE__.length, 1);
+  // 全部工坊 CG 卸载清空后，自动撤销覆盖数组，原卡直接使用自身完整的 DALCgCatalog
+  assert.equal(mockWin.__DAL_CG_CATALOG_OVERRIDE__, undefined);
+});
+
+test('防卡死回归：入口脚本严禁调用 replaceScriptButtons、进卡零 DOM 挂载、未装扩展零改写原卡钩子、行内 display:none 防吞点击', () => {
+  const built = buildEntryScriptObject('https://datealive.kdns.fr');
+  // 严禁在可执行代码中调用 replaceScriptButtons（仅允许注释说明），否则会触发 16MB 角色扩展反复保存与脚本死循环重载
+  const codeWithoutComments = built.content.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal(codeWithoutComments.includes('replaceScriptButtons'), false, '入口打包产物绝不可包含 replaceScriptButtons 调用');
+  assert.deepEqual(built.export_with, { data: true, button: true });
+  assert.deepEqual(built.button, { enabled: true, buttons: [{ name: '创意工坊', visible: true }] });
+
+  // 模拟酒馆主窗口 + TavernHelper 脚本沙箱 iframe 分离环境
+  const appendedNodes = [];
+  const origArtFn = url => `packaged:${url}`;
+  const hostWin = {
+    location: { protocol: 'http:', host: '127.0.0.1:8000', origin: 'http://127.0.0.1:8000', href: 'http://127.0.0.1:8000/' },
+    navigator: { userAgent: 'Mozilla/5.0 Chrome' },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    __DAL_ART_URL__: origArtFn,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => {},
+    document: {
+      documentElement: {},
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      createElement(tag) {
+        const children = [];
+        const classes = new Set();
+        const attrs = new Map();
+        const styleProps = new Map();
+        const el = {
+          tagName: tag.toUpperCase(),
+          id: '',
+          className: '',
+          innerHTML: '',
+          textContent: '',
+          src: '',
+          style: {
+            cssText: '',
+            display: '',
+            setProperty: (k, v, prio) => styleProps.set(k, { v, prio }),
+            getPropertyValue: k => styleProps.get(k)?.v || '',
+            getPropertyPriority: k => styleProps.get(k)?.prio || '',
+          },
+          classList: {
+            add: (...cs) => cs.forEach(c => classes.add(c)),
+            remove: (...cs) => cs.forEach(c => classes.delete(c)),
+            contains: c => classes.has(c),
+          },
+          setAttribute: (k, v) => attrs.set(k, v),
+          getAttribute: k => attrs.get(k),
+          matches: () => false,
+          append: (...ns) => children.push(...ns),
+          appendChild: n => children.push(n),
+          remove: () => {
+            const i = appendedNodes.indexOf(el);
+            if (i >= 0) appendedNodes.splice(i, 1);
+          },
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          querySelector: sel => {
+            if (sel === 'iframe') return { style: {}, contentWindow: {} };
+            return {
+              style: {},
+              classList: { add() {}, remove() {}, contains: () => false },
+              addEventListener() {},
+              querySelector: () => ({ addEventListener() {}, style: {} }),
+              querySelectorAll: () => [],
+            };
+          },
+          querySelectorAll: () => [],
+          attachShadow: () => ({ append: (...ns) => children.push(...ns) }),
+        };
+        return el;
+      },
+      body: {
+        appendChild: node => appendedNodes.push(node),
+      },
+    },
+  };
+
+  const buttonHandlers = new Map();
+  let replaceButtonsCalled = 0;
+  const scriptWin = {
+    parent: hostWin,
+    getVariables: () => ({}),
+    getButtonEvent: name => `btn:${name}`,
+    eventOn: (evName, fn) => {
+      buttonHandlers.set(evName, fn);
+      return () => buttonHandlers.delete(evName);
+    },
+    replaceScriptButtons: () => {
+      replaceButtonsCalled++;
+    },
+    addEventListener: () => {},
+  };
+
+  const { api, cleanup } = startWorkshopEntry(scriptWin);
+
+  // 1) 进卡瞬间：零 replaceScriptButtons、零 body 浮层节点、原卡 __DAL_ART_URL__ 与 __DAL_CG_CATALOG_OVERRIDE__ 完全零触碰
+  assert.equal(replaceButtonsCalled, 0);
+  assert.equal(appendedNodes.length, 0, '未点开创意工坊前不应向 document.body 挂载任何浮层节点');
+  assert.equal(hostWin.__DAL_ART_URL__, origArtFn, '无替换头像时不应包装原卡 __DAL_ART_URL__');
+  assert.equal(hostWin.__DAL_CG_CATALOG_OVERRIDE__, undefined, '无工坊 CG 时不应覆写 __DAL_CG_CATALOG_OVERRIDE__');
+  assert.ok(buttonHandlers.has('btn:创意工坊'), '应通过脚本窗口自身 getButtonEvent + eventOn 绑定按钮');
+
+  // 2) 点击「创意工坊」按钮后才懒加载创建浮层，且打开为 flex !important，关闭立刻切回 none !important
+  buttonHandlers.get('btn:创意工坊')();
+  assert.equal(appendedNodes.length, 1);
+  assert.equal(appendedNodes[0].style.getPropertyValue('display'), 'flex');
+  assert.equal(appendedNodes[0].style.getPropertyPriority('display'), 'important');
+
+  api.close();
+  assert.equal(appendedNodes[0].style.getPropertyValue('display'), 'none');
+  assert.equal(appendedNodes[0].style.getPropertyPriority('display'), 'important');
+
+  // 3) 测试完整 CDN URL 头像替换匹配
+  applyRuntimeMediaHooks(createStHost(scriptWin), {
+    avatars: { replacedDefaults: { 时崎狂三: '/user/images/dal-workshop/custom-kurumi.webp' }, extras: [] },
+    cgs: [],
+  });
+  assert.equal(
+    hostWin.__DAL_ART_URL__('https://birdimage.kdns.fr/PicGo/DateaLive/panel/chat-avatars/compact/kurumi_winter-54a854e798.webp'),
+    '/user/images/dal-workshop/custom-kurumi.webp',
+  );
+  assert.equal(
+    hostWin.__DAL_ART_URL__('https://birdimage.kdns.fr/PicGo/DateaLive/panel/chat-avatars/compact/tohka_winter-1d9c51426e.webp'),
+    'packaged:https://birdimage.kdns.fr/PicGo/DateaLive/panel/chat-avatars/compact/tohka_winter-1d9c51426e.webp',
+  );
+
+  cleanup();
+  assert.equal(appendedNodes.length, 0);
+  assert.equal(buttonHandlers.size, 0);
 });
 
 test('开场建档编译产物完整性：P1 双排按钮、创意工坊入口与读取存档均已就绪', () => {

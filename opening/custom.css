@@ -160,7 +160,7 @@
 /* 4. 工坊/自建精灵档案详情弹窗与跨聊天存档抽屉 */
 .dal-ws-dialog {
   width: min(640px, calc(100vw - 24px));
-  max-height: min(86dvh, 760px);
+  max-height: min(calc(var(--dal-viewport-height, 100dvh) * 0.86), 760px);
   padding: 22px;
   border: 1px solid rgba(157, 128, 65, 0.38);
   background: #faf7f0;

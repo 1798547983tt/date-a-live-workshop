@@ -21,7 +21,8 @@ export function buildOpeningArtifacts(siteOrigin = process.env.PUBLIC_ORIGIN || 
   const workshopBridge = readFileSync(join(openingDir, 'workshop-bridge.js'), 'utf8');
   const bootstrapJs = readFileSync(join(openingDir, 'bootstrap.js'), 'utf8');
 
-  const combinedJs = `${runtimeModules}\n;\n${workshopBridge}\n;\n${bootstrapJs}`;
+  const cleanOrigin = String(siteOrigin || 'http://localhost:8790').replace(/\/+$/, '');
+  const combinedJs = `var __DAL_WORKSHOP_FALLBACK_ORIGIN__ = ${JSON.stringify(cleanOrigin)};\n${runtimeModules}\n;\n${workshopBridge}\n;\n${bootstrapJs}`;
   const b64Js = Buffer.from(combinedJs, 'utf8').toString('base64');
 
   // 1. 角色卡正则 #14 的正式替换文本（保持与原卡完全一致的 ```html 单文件结构）

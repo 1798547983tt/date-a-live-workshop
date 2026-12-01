@@ -1,24 +1,90 @@
-// 酒馆宿主适配层（兼容标准 SillyTavern 网页端与移动端 TauriTavern / Android WebView）。
+// 酒馆宿主适配层（兼容标准 SillyTavern 网页端、TavernHelper 4.11+ 脚本沙箱 iframe 与移动端 TauriTavern / Android WebView）。
 
-export function resolveHostWindow() {
+export function resolveHostWindow(scriptWin = globalThis) {
   try {
-    if (window.parent && window.parent !== window && window.parent.location?.origin) {
-      return window.parent;
+    const parent = scriptWin?.parent;
+    if (parent && parent !== scriptWin && (parent.document?.documentElement || parent.location?.origin)) {
+      return parent;
     }
-  } catch {}
-  return window;
+  } catch {
+    // 跨域时留在当前窗口
+  }
+  return scriptWin;
 }
 
-export function createStHost(win = resolveHostWindow()) {
+/** 优先从 TavernHelper 注入的脚本自身窗口取 API，再回退宿主窗口上的 TavernHelper 对象 */
+export function createHelperApi(scriptWin, hostWin) {
+  return name => {
+    try {
+      const local = scriptWin?.[name];
+      if (typeof local === 'function') return local.bind(scriptWin);
+    } catch {}
+    try {
+      const th = hostWin?.TavernHelper || scriptWin?.TavernHelper;
+      const fn = th?.[name];
+      if (typeof fn === 'function') return fn.bind(th);
+    } catch {}
+    return null;
+  };
+}
+
+/** 统一管理 TavernHelper eventOn 事件订阅，卸载或重跑脚本时一次性回收 */
+export function createEventBinder(api) {
+  const stops = [];
+  return {
+    on(eventName, handler) {
+      const eventOn = api('eventOn');
+      if (!eventOn || !eventName || typeof handler !== 'function') return;
+      try {
+        const res = eventOn(eventName, handler);
+        if (typeof res === 'function') stops.push(res);
+        else if (typeof res?.stop === 'function') stops.push(() => res.stop());
+      } catch {}
+    },
+    stopAll() {
+      for (const stop of stops.splice(0)) {
+        try {
+          stop();
+        } catch {}
+      }
+    },
+  };
+}
+
+export function createStHost(scriptOrHostWin = globalThis) {
+  const scriptWin = scriptOrHostWin || globalThis;
+  const win = resolveHostWindow(scriptWin);
+  const api = createHelperApi(scriptWin, win);
+
   const getCtx = () => {
     try {
-      return win.SillyTavern?.getContext?.() || null;
+      return win.SillyTavern?.getContext?.() || scriptWin.SillyTavern?.getContext?.() || null;
     } catch {
       return null;
     }
   };
 
-  const getTh = () => win.TavernHelper || globalThis.TavernHelper || null;
+  const saveSettingsNow = async () => {
+    for (const getter of [() => scriptWin?.builtin, () => win?.TavernHelper?.builtin]) {
+      try {
+        const fn = getter()?.saveSettings;
+        if (typeof fn === 'function') {
+          await fn();
+          return;
+        }
+      } catch {}
+    }
+  };
+
+  const flushWorldbookToDisk = async bookName => {
+    try {
+      const ctx = getCtx();
+      if (typeof ctx?.loadWorldInfo === 'function' && typeof ctx?.saveWorldInfo === 'function') {
+        const data = await ctx.loadWorldInfo(bookName);
+        if (data) await ctx.saveWorldInfo(bookName, data, true);
+      }
+    } catch {}
+  };
 
   const isTauri = Boolean(
     win.__TAURI__ ||
@@ -34,7 +100,18 @@ export function createStHost(win = resolveHostWindow()) {
     return { 'Content-Type': 'application/json' };
   };
 
-  // TauriTavern 兼容点 1 & 2：一律传字符串 URL，且严格拦截 HTML 回退页伪装成 JSON
+  const resolveEndpointUrl = pathOrUrl => {
+    const raw = String(pathOrUrl || '');
+    if (/^https?:/i.test(raw)) return raw;
+    try {
+      if (win.location?.href && /^https?:/i.test(win.location.href)) {
+        return new URL(raw, win.location.href).href;
+      }
+    } catch {}
+    return raw;
+  };
+
+  // TauriTavern 兼容点 1 & 2：一律向宿主 fetch 传纯字符串 URL（跨 iframe 不传 URL 实例），且严格拦截 HTML 回退页伪装成 JSON
   async function fetchJson(urlStr, init = {}) {
     const res = await win.fetch(String(urlStr), init);
     const ctype = String(res.headers?.get?.('content-type') || '');
@@ -58,7 +135,7 @@ export function createStHost(win = resolveHostWindow()) {
   async function uploadUserImage(hash, base64Data) {
     const cleanB64 = String(base64Data || '').replace(/^data:[^,]+,/, '');
     const headers = { ...getRequestHeaders(), 'Content-Type': 'application/json' };
-    const res = await win.fetch('/api/images/upload', {
+    const res = await win.fetch(resolveEndpointUrl('/api/images/upload'), {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -81,9 +158,9 @@ export function createStHost(win = resolveHostWindow()) {
 
   function readGlobalVar(key, fallback = null) {
     try {
-      const th = getTh();
-      if (typeof th?.getVariables === 'function') {
-        const vars = th.getVariables({ type: 'global' }) || {};
+      const getVars = api('getVariables');
+      if (getVars) {
+        const vars = getVars({ type: 'global' }) || {};
         if (vars[key] !== undefined) return vars[key];
       }
     } catch {}
@@ -92,9 +169,20 @@ export function createStHost(win = resolveHostWindow()) {
 
   async function writeGlobalVar(key, value) {
     try {
-      const th = getTh();
-      if (typeof th?.insertOrAssignVariables === 'function') {
-        await th.insertOrAssignVariables({ [key]: value }, { type: 'global' });
+      const assignVars = api('insertOrAssignVariables');
+      if (assignVars) {
+        await assignVars({ [key]: value }, { type: 'global' });
+        await saveSettingsNow();
+        return true;
+      }
+      const updateVars = api('updateVariablesWith');
+      if (updateVars) {
+        await updateVars(vars => {
+          const next = vars && typeof vars === 'object' ? vars : {};
+          next[key] = value;
+          return next;
+        }, { type: 'global' });
+        await saveSettingsNow();
         return true;
       }
     } catch {}
@@ -102,9 +190,9 @@ export function createStHost(win = resolveHostWindow()) {
   }
 
   async function getCharBookNames() {
-    const th = getTh();
-    if (typeof th?.getCharacterWorldbookNames === 'function') {
-      const res = await th.getCharacterWorldbookNames('current');
+    const getter = api('getCharWorldbookNames') || api('getCharacterWorldbookNames');
+    if (getter) {
+      const res = await getter('current');
       return {
         primary: res?.primary || null,
         additional: Array.isArray(res?.additional) ? [...res.additional] : [],
@@ -114,63 +202,99 @@ export function createStHost(win = resolveHostWindow()) {
   }
 
   async function ensureWorldbook(bookName) {
-    const th = getTh();
-    if (!th) throw new Error('未检测到酒馆助手（TavernHelper）');
-    const names = (await th.getWorldbookNames?.()) || [];
-    if (!names.includes(bookName)) {
-      await th.createWorldbook(bookName, []);
+    const getNames = api('getWorldbookNames');
+    const createBook = api('createWorldbook');
+    const getBook = api('getWorldbook');
+    if (!getBook) throw new Error('未检测到酒馆助手（TavernHelper）世界书接口');
+    const names = (await getNames?.()) || [];
+    if (!names.includes(bookName) && createBook) {
+      await createBook(bookName, []);
+      await flushWorldbookToDisk(bookName);
     }
-    return (await th.getWorldbook(bookName)) || [];
+    return (await getBook(bookName)) || [];
   }
 
   async function saveWorldbook(bookName, entries) {
-    const th = getTh();
-    if (!th) throw new Error('未检测到酒馆助手（TavernHelper）');
-    await th.replaceWorldbook(bookName, entries, { render: 'debounced' });
+    const replaceBook = api('replaceWorldbook');
+    const updateBook = api('updateWorldbookWith');
+    if (replaceBook) {
+      await replaceBook(bookName, entries, { render: 'debounced' });
+    } else if (updateBook) {
+      await updateBook(bookName, () => entries, { render: 'debounced' });
+    } else {
+      throw new Error('未检测到酒馆助手（TavernHelper）世界书写入接口');
+    }
+    await flushWorldbookToDisk(bookName);
   }
 
   async function bindAdditionalBook(bookName) {
-    const th = getTh();
-    if (typeof th?.rebindCharacterWorldbooks !== 'function') return;
+    const rebind = api('rebindCharWorldbooks') || api('rebindCharacterWorldbooks');
+    if (!rebind) return;
     const cur = await getCharBookNames();
     if (!cur.additional.includes(bookName)) {
       cur.additional.push(bookName);
-      await th.rebindCharacterWorldbooks('current', cur);
+      await rebind('current', cur);
+      await saveSettingsNow();
     }
   }
 
   async function unbindAdditionalBook(bookName) {
-    const th = getTh();
-    if (typeof th?.rebindCharacterWorldbooks !== 'function') return;
+    const rebind = api('rebindCharWorldbooks') || api('rebindCharacterWorldbooks');
+    if (!rebind) return;
     const cur = await getCharBookNames();
     if (cur.additional.includes(bookName)) {
       cur.additional = cur.additional.filter(n => n !== bookName);
-      await th.rebindCharacterWorldbooks('current', cur);
+      await rebind('current', cur);
+      await saveSettingsNow();
     }
   }
 
   async function getCharRegexes() {
-    const th = getTh();
-    if (typeof th?.getTavernRegexes !== 'function') return [];
-    return (await th.getTavernRegexes({ scope: 'character' })) || [];
+    const getter = api('getTavernRegexes');
+    if (!getter) return [];
+    try {
+      return (await getter({ type: 'character', scope: 'character' })) || [];
+    } catch {
+      return (await getter({ scope: 'character' })) || [];
+    }
   }
 
   async function saveCharRegexes(list) {
-    const th = getTh();
-    if (typeof th?.replaceTavernRegexes !== 'function') throw new Error('当前酒馆助手版本不支持角色正则写入');
-    await th.replaceTavernRegexes(list, { scope: 'character' });
+    const replacer = api('replaceTavernRegexes');
+    const updater = api('updateTavernRegexesWith');
+    if (replacer) {
+      await replacer(list, { type: 'character', scope: 'character' });
+      return;
+    }
+    if (updater) {
+      await updater(() => list, { type: 'character' });
+      return;
+    }
+    throw new Error('当前酒馆助手版本不支持角色正则写入');
   }
 
   async function getCharScripts() {
-    const th = getTh();
-    if (typeof th?.getScriptTrees !== 'function') return [];
-    return (await th.getScriptTrees({ scope: 'character' })) || [];
+    const getter = api('getScriptTrees');
+    if (!getter) return [];
+    try {
+      return (await getter({ type: 'character', scope: 'character' })) || [];
+    } catch {
+      return (await getter({ scope: 'character' })) || [];
+    }
   }
 
   async function saveCharScripts(list) {
-    const th = getTh();
-    if (typeof th?.replaceScriptTrees !== 'function') throw new Error('当前酒馆助手版本不支持角色脚本写入');
-    await th.replaceScriptTrees(list, { scope: 'character' });
+    const replacer = api('replaceScriptTrees');
+    const updater = api('updateScriptTreesWith');
+    if (replacer) {
+      await replacer(list, { type: 'character', scope: 'character' });
+      return;
+    }
+    if (updater) {
+      await updater(() => list, { type: 'character' });
+      return;
+    }
+    throw new Error('当前酒馆助手版本不支持角色脚本写入');
   }
 
   function currentCardVersion() {
@@ -181,7 +305,8 @@ export function createStHost(win = resolveHostWindow()) {
 
   function notifyCardChanged(detail = {}) {
     try {
-      win.dispatchEvent(new CustomEvent('dal-workshop-changed', { detail }));
+      const Ev = win.CustomEvent || CustomEvent;
+      win.dispatchEvent(new Ev('dal-workshop-changed', { detail }));
     } catch {}
     try {
       const frames = win.document?.querySelectorAll?.('iframe') || [];
@@ -193,6 +318,8 @@ export function createStHost(win = resolveHostWindow()) {
 
   return {
     win,
+    scriptWin,
+    api,
     isTauri,
     fetchJson,
     uploadUserImage,
