@@ -21,7 +21,7 @@ if (cmd === 'users') {
   audit(db, 'cli', 'user.promote', id);
   console.log(`✅ 已将用户 ${id} 设为站长`);
 } else if (cmd === 'update-original') {
-  const [cardPath, label = 'v1.6.0'] = args;
+  const [cardPath, label = 'v1.7.0'] = args;
   if (!cardPath) throw new Error('用法: npm run cli -- update-original <card.json> [版本号标签]');
   const card = JSON.parse(readFileSync(resolve(cardPath), 'utf8'));
   const res = importOriginal(db, {

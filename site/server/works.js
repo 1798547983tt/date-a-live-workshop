@@ -656,6 +656,15 @@ export function workRoutes(router, { db, config, limiter }) {
     const wbMode = body.wbMode ? (body.wbMode === 'separate' ? 'separate' : 'merge') : w.wb_mode;
     const bookName = wbMode === 'separate' ? cleanLine(body.bookName || w.book_name || `约战工坊·${title}`, 64) : null;
 
+    let cover = w.cover;
+    if (body.cover !== undefined) {
+      const c = String(body.cover || '').trim();
+      if (!c) cover = null;
+      else if (HASH64.test(c) && hasImage(config.dataDir, c)) cover = `/api/images/${c}.webp`;
+      else if (c.startsWith('/art/') && !c.includes('..')) cover = c;
+      else if (/^\/api\/images\/[0-9a-f]{64}\.webp$/.test(c)) cover = c;
+    }
+
     const { section, sections } = resolveWorkSections(parts);
     const entryCats = [...new Set(parts.filter(p => p.kind === 'entry').map(p => categorizeEntry(p.name)))];
     const category = section === 'worldbook' && entryCats.length === 1 ? entryCats[0] : null;
@@ -701,7 +710,7 @@ export function workRoutes(router, { db, config, limiter }) {
 
       db.prepare(
         `UPDATE works SET
-           section = ?, sections = ?, category = ?, title = ?, summary = ?, intro = ?,
+           section = ?, sections = ?, category = ?, title = ?, summary = ?, intro = ?, cover = ?,
            wb_mode = ?, book_name = ?, status = 'published', current_version_id = ?,
            revision = ?, version_no = ?, code_flag = ?, ops = ?, kinds = ?, part_count = ?,
            preview = ?, updated_at = ?
@@ -713,6 +722,7 @@ export function workRoutes(router, { db, config, limiter }) {
         title,
         summary,
         intro,
+        cover,
         wbMode,
         bookName,
         verId,

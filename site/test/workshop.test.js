@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { BUILTIN_AVATARS } from '../shared/card-catalog.js';
+import { BUILTIN_AVATARS, BUILTIN_SPIRITS } from '../shared/card-catalog.js';
 import { PartError, checkTargetGuard, normalizeSpirit, sanitizeDraftForPublish } from '../shared/parts.js';
 import { createApp } from '../server/app.js';
 import { loadConfig } from '../server/config.js';
@@ -195,4 +195,110 @@ test('工坊全链路 API：免登录浏览/短中文搜索/拉取导入包 + �
     body: JSON.stringify({ id: hid, verifier }),
   });
   assert.equal(redeemPending.status, 202);
+
+  // 7. 单条目世界书 JSON 解析（覆盖酒馆导出的 {"entries":{"0":{...}}} 与裸单条目对象两种格式，同时返回 items 与 parts）
+  const singleEntryDictJson = JSON.stringify({
+    entries: {
+      0: {
+        uid: 0,
+        key: [],
+        keysecondary: [],
+        comment: '流萤',
+        content: '<流萤>\n姓名: 流萤（识别代号：Molten Knight · 熔火骑士）\n外貌: 银灰色及腰渐变长发。\n</流萤>',
+        constant: true,
+        selective: true,
+        order: 100,
+        position: 0,
+        disable: false,
+      },
+    },
+  });
+  const parseDictRes = await fetch(`${base}/api/parse`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${creatorLogin.token}`,
+      'Content-Type': 'application/octet-stream',
+      'X-Filename': encodeURIComponent('流萤.json'),
+    },
+    body: Buffer.from(singleEntryDictJson, 'utf8'),
+  }).then(r => r.json());
+  assert.equal(parseDictRes.type, 'worldbook');
+  assert.equal(parseDictRes.items.length, 1);
+  assert.equal(parseDictRes.parts.length, 1, '必须同时返回 parts 字段供前端工作台读取');
+  assert.equal(parseDictRes.parts[0].kind, 'entry');
+  assert.equal(parseDictRes.parts[0].op, 'add');
+  assert.equal(parseDictRes.parts[0].name, '流萤');
+  assert.equal(parseDictRes.parts[0].data.strategy.type, 'constant');
+
+  const bareSingleEntryJson = JSON.stringify({
+    uid: 0,
+    key: ['流萤', '萨姆'],
+    comment: '[角色] 流萤',
+    content: '流萤单对象世界书条目正文',
+    constant: false,
+    selective: true,
+  });
+  const parseBareRes = await fetch(`${base}/api/parse`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${creatorLogin.token}`,
+      'Content-Type': 'application/octet-stream',
+      'X-Filename': encodeURIComponent('upload.json'),
+    },
+    body: Buffer.from(bareSingleEntryJson, 'utf8'),
+  }).then(r => r.json());
+  assert.equal(parseBareRes.parts.length, 1);
+  assert.equal(parseBareRes.suggestedTitle, '[角色] 流萤');
+
+  // 8. 角色随附世界书条目 + 独立高清封面海报联合发布与版本换封面
+  const hiResSampleWebp = readFileSync(join(siteRoot, 'web', BUILTIN_SPIRITS[3].previewArt.replace(/^\//, '')));
+  const coverUp = await fetch(`${base}/api/images?kind=cover`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${creatorLogin.token}`, 'Content-Type': 'image/webp' },
+    body: hiResSampleWebp,
+  }).then(r => r.json());
+  assert.match(coverUp.hash, /^[0-9a-f]{64}$/);
+  assert.notEqual(coverUp.hash, imgUp.hash);
+
+  const fireflyPub = await fetch(`${base}/api/works`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${creatorLogin.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: '流萤 〈Molten Knight〉',
+      summary: '焚天炽铠 · 附完整四声部角色世界书',
+      cover: coverUp.url,
+      wbMode: 'merge',
+      parts: [
+        {
+          kind: 'spirit',
+          op: 'add',
+          data: {
+            name: '流萤',
+            codename: 'Molten Knight',
+            angel: '焚天炽铠（萨姆）',
+            dress: '神威灵装·十一番',
+            avatar: imgUp.hash,
+            appearance: '银灰色渐变长发，粉紫青蓝双眸。',
+          },
+        },
+        {
+          kind: 'entry',
+          op: 'add',
+          data: parseDictRes.parts[0].data,
+        },
+      ],
+    }),
+  }).then(r => r.json());
+  assert.ok(fireflyPub.id);
+
+  const fireflyDetail = await fetch(`${base}/api/works/${fireflyPub.id}`).then(r => r.json());
+  assert.equal(fireflyDetail.section, 'spirit', '带世界书的角色作品主分区仍应归属「角色」');
+  assert.deepEqual(fireflyDetail.sections, ['spirit', 'worldbook']);
+  assert.deepEqual(fireflyDetail.kinds, ['spirit', 'entry']);
+  assert.equal(fireflyDetail.cover, `/api/images/${coverUp.hash}.webp`, '作品封面应采用独立高清海报而非 256×256 头像');
+
+  const fireflyBundle = await fetch(`${base}/api/works/${fireflyPub.id}/bundle`).then(r => r.json());
+  assert.equal(fireflyBundle.parts.length, 2);
+  assert.ok(fireflyBundle.images[imgUp.hash], '导入包应携带角色方形头像供酒馆落盘');
+  assert.equal(fireflyBundle.images[coverUp.hash], undefined, '纯展示用的大尺寸封面海报不应塞入酒馆聊天缓存');
 });

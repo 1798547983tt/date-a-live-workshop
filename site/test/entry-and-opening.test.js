@@ -10,6 +10,7 @@ import { buildImportPlan, executeImportPlan, executeUninstallWork } from '../ent
 import { createStHost } from '../entry/src/host.js';
 import { startWorkshopEntry } from '../entry/src/main.js';
 import { applyRuntimeMediaHooks } from '../entry/src/media.js';
+import { loadSpiritLibrary } from '../entry/src/spirits.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '..', '..');
@@ -321,6 +322,56 @@ test('防卡死回归：入口脚本严禁调用 replaceScriptButtons、进卡�
   cleanup();
   assert.equal(appendedNodes.length, 0);
   assert.equal(buttonHandlers.size, 0);
+});
+
+test('角色 + 世界书条目一体化导入与卸载：同时写入开场角色库与主世界书，卸载时双端同步移除', async () => {
+  const { host, books } = createMockHostEnvironment();
+  const avHash = 'c'.repeat(64);
+  const bundle = {
+    work: { id: 'w-firefly-1', title: '流萤 〈Molten Knight〉', version: 1, wbMode: 'merge' },
+    images: { [avHash]: btoa('RIFFxxxxWEBP') },
+    parts: [
+      {
+        ord: 0,
+        kind: 'spirit',
+        op: 'add',
+        name: '流萤 · 〈Molten Knight〉',
+        data: {
+          name: '流萤',
+          codename: 'Molten Knight',
+          angel: '焚天炽铠（萨姆）',
+          dress: '神威灵装·十一番',
+          avatar: avHash,
+          appearance: '银灰色及腰渐变长发',
+        },
+      },
+      {
+        ord: 1,
+        kind: 'entry',
+        op: 'add',
+        name: '流萤',
+        data: {
+          name: '流萤',
+          enabled: true,
+          strategy: { type: 'constant', keys: [] },
+          position: { type: 'before_character_definition', order: 100 },
+          content: '<流萤>\n完整四声部角色设定与台词\n</流萤>',
+        },
+      },
+    ],
+  };
+
+  const plan = buildImportPlan(host, bundle);
+  await executeImportPlan(host, plan);
+
+  const spirits = loadSpiritLibrary(host);
+  assert.equal(spirits.length, 1);
+  assert.equal(spirits[0].spirit.name, '流萤');
+  assert.ok(books['约会大作战·主书'].some(e => e.name === '流萤' && e.content.includes('完整四声部角色设定')));
+
+  await executeUninstallWork(host, 'w-firefly-1');
+  assert.equal(loadSpiritLibrary(host).length, 0);
+  assert.equal(books['约会大作战·主书'].some(e => e.name === '流萤'), false);
 });
 
 test('开场建档编译产物完整性：P1 双排按钮、创意工坊入口与读取存档均已就绪', () => {
